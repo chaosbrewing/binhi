@@ -16,6 +16,19 @@ const uploadLibrary = (session: Session, body: Buffer, type = "image/png", name 
   api(b.app, session).post("/api/library", body, { headers: { "content-type": type, "x-binhi-filename": name, ...extra } });
 
 describe("private asset library", () => {
+  it("stores and renames files with the extension of the detected type, never the client's (S7)", async () => {
+    const up = await uploadLibrary(s, TINY_PNG, "image/png", "evil.exe");
+    expect(up.statusCode).toBe(200);
+    const asset = up.json().asset;
+    expect(asset.filename).toBe("evil.png");
+    const file = await api(b.app, s).get(asset.url);
+    expect(String(file.headers["content-disposition"] ?? "")).not.toMatch(/\.exe/);
+    const renamed = await api(b.app, s).patch(`/api/library/${asset.id}`, { filename: "payload.html" });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().asset.filename).toBe("payload.png");
+    await api(b.app, s).del(`/api/library/${asset.id}`);
+  });
+
   it("stores a validated raster privately, serves it only to its owner and reports usage", async () => {
     const up = await uploadLibrary(s, TINY_PNG, "image/png", "../weird name.png", { "x-binhi-alt": "Tiny", "x-binhi-tags": "test,square" });
     expect(up.statusCode).toBe(200);

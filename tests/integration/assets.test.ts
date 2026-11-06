@@ -45,6 +45,12 @@ describe("media library", () => {
     expect(res.json().asset.filename).toBe("passwd.png");
   });
 
+  it("stores website media with the extension of the detected type, never the client's (S7)", async () => {
+    const res = await upload(s, siteId, TINY_PNG, "image/png", "evil.exe");
+    expect(res.statusCode).toBe(200);
+    expect(res.json().asset.filename).toBe("evil.png");
+  });
+
   it("keeps assets inside their owner's site", async () => {
     const other = await signup(b.app);
     expect((await upload(other, siteId, TINY_PNG)).statusCode).toBe(404);
