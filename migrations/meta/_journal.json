@@ -43,6 +43,13 @@
       "when": 1796570540773,
       "tag": "0005_binhi_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796573316755,
+      "tag": "0006_binhi_ai_usage",
+      "breakpoints": true
     }
   ]
 }

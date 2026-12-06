@@ -126,3 +126,68 @@ describe("plan enforcement settings", () => {
     expect(loadConfig({ ...base, BINHI_PLANS_ENFORCED: "true", BINHI_PLANS_CUTOFF: "2999-01-01" }).plansEnforced).toBe(true);
   });
 });
+
+describe("AI drafting settings (Task 5)", () => {
+  const base = {
+    BINHI_DATABASE_URL: "postgres://example.invalid/binhi",
+    BINHI_SESSION_SECRET: "test-secret-test-secret-test-secret",
+    BINHI_PUBLIC_URL: "https://binhi.test",
+    NODE_ENV: "test",
+  };
+  const KEY = "sk-test-MARKER-0000000000000000";
+
+  it("ships off, with the default daily caps and the OpenAI address", () => {
+    const config = loadConfig(base);
+    expect(config.aiEnabled).toBe(false);
+    expect(config.openAiKey).toBeNull();
+    expect(config.aiFreeDaily).toBe(100);
+    expect(config.aiPaidDaily).toBe(300);
+    expect(config.aiEndpoint).toBe("https://api.openai.com/v1/responses");
+  });
+
+  it("refuses to start with AI on and no key, or a key under 20 characters, without printing the key", () => {
+    expect(() => loadConfig({ ...base, BINHI_AI_ENABLED: "true" })).toThrow(/BINHI configuration error.*BINHI_OPENAI_API_KEY/);
+    expect(() => loadConfig({ ...base, BINHI_AI_ENABLED: "1", BINHI_OPENAI_API_KEY: "   " })).toThrow(/BINHI_OPENAI_API_KEY/);
+    const short = "sk-short-MARKER-123";
+    expect(short.length).toBe(19);
+    let message = "";
+    try {
+      loadConfig({ ...base, BINHI_AI_ENABLED: "true", BINHI_OPENAI_API_KEY: short });
+    } catch (e) {
+      message = String((e as Error).message);
+    }
+    expect(message).toMatch(/BINHI_OPENAI_API_KEY/);
+    expect(message).not.toContain("MARKER");
+  });
+
+  it("accepts AI on with a key of 20 characters or more and keeps the key out of the error path", () => {
+    const config = loadConfig({ ...base, BINHI_AI_ENABLED: "true", BINHI_OPENAI_API_KEY: KEY });
+    expect(config.aiEnabled).toBe(true);
+    expect(config.openAiKey).toBe(KEY);
+    expect(loadConfig({ ...base, BINHI_AI_ENABLED: "true", BINHI_OPENAI_API_KEY: "x".repeat(20) }).aiEnabled).toBe(true);
+  });
+
+  it("refuses a flag value it does not understand", () => {
+    for (const bad of ["yes", "on", "enabled", "2"]) {
+      expect(() => loadConfig({ ...base, BINHI_AI_ENABLED: bad, BINHI_OPENAI_API_KEY: KEY }), bad).toThrow(/BINHI configuration error.*BINHI_AI_ENABLED/);
+    }
+  });
+
+  it("reads the two daily caps as whole numbers and refuses anything else", () => {
+    const config = loadConfig({ ...base, BINHI_AI_FREE_DAILY: "7", BINHI_AI_PAID_DAILY: "0" });
+    expect(config.aiFreeDaily).toBe(7);
+    expect(config.aiPaidDaily).toBe(0);
+    for (const bad of ["-1", "1.5", "ten", "1e3", " 5x"]) {
+      expect(() => loadConfig({ ...base, BINHI_AI_FREE_DAILY: bad }), bad).toThrow(/BINHI_AI_FREE_DAILY/);
+      expect(() => loadConfig({ ...base, BINHI_AI_PAID_DAILY: bad }), bad).toThrow(/BINHI_AI_PAID_DAILY/);
+    }
+    expect(loadConfig({ ...base, BINHI_AI_FREE_DAILY: "" }).aiFreeDaily).toBe(100);
+  });
+
+  it("honours BINHI_AI_ENDPOINT only outside production and only for a loopback http address", () => {
+    expect(loadConfig({ ...base, BINHI_AI_ENDPOINT: "http://127.0.0.1:5999/v1/responses" }).aiEndpoint).toBe("http://127.0.0.1:5999/v1/responses");
+    expect(loadConfig({ ...base, BINHI_AI_ENDPOINT: "http://evil.example/v1/responses" }).aiEndpoint).toBe("https://api.openai.com/v1/responses");
+    const production = loadConfig({ ...base, NODE_ENV: "production", BINHI_AI_ENDPOINT: "http://127.0.0.1:5999/v1/responses" });
+    expect(production.aiEndpoint).toBe("https://api.openai.com/v1/responses");
+  });
+});

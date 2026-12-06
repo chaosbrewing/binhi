@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, integer, jsonb, index, uniqueIndex, customType, boolean } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, jsonb, index, uniqueIndex, customType, boolean, date } from "drizzle-orm/pg-core";
 
 /**
  * BINHI persistence. Every table is prefixed `binhi_` so the schema can live
@@ -345,4 +345,31 @@ export const subscriptions = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({ userIdx: uniqueIndex("binhi_subscriptions_user_idx").on(t.userId) }),
+);
+
+/**
+ * One row per AI draft (Task 5). It holds counts and ids only: never the
+ * sentence, the model's answers or the drafted document. A row counts against
+ * the daily allowance and the group cap from the moment it is inserted.
+ */
+export const aiUsage = pgTable(
+  "binhi_ai_usage",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** "free" or "paid": which shared daily cap the draft counts against. */
+    aiGroup: text("ai_group").notNull(),
+    /** The UTC day the draft was reserved on. */
+    day: date("day", { mode: "string" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** "reserved" while the draft runs, then "ok", "failed" or "cancelled". */
+    outcome: text("outcome").notNull().default("reserved"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    projectId: text("project_id"),
+  },
+  (t) => ({
+    userDayIdx: index("binhi_ai_usage_user_day_idx").on(t.userId, t.day),
+    groupDayIdx: index("binhi_ai_usage_group_day_idx").on(t.aiGroup, t.day),
+  }),
 );

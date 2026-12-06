@@ -1,5 +1,33 @@
 import { z } from "zod";
 import { loadOAuthConfig, type OAuthConfig } from "./auth/oidc.js";
+import { resolveEndpoint } from "./ai/openai.js";
+
+/** A clear yes or no; anything else is a configuration error, so a typo cannot leave a switch in the wrong state. */
+const strictFlag = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    const t = (v ?? "").trim().toLowerCase();
+    if (t === "" || t === "false" || t === "0") return false;
+    if (t === "true" || t === "1") return true;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'must be "true" or "false"' });
+    return z.NEVER;
+  });
+
+/** A whole number of drafts (0 or more); empty means the default. */
+const dailyCap = (fallback: number) =>
+  z
+    .string()
+    .optional()
+    .transform((v, ctx) => {
+      const t = (v ?? "").trim();
+      if (t === "") return fallback;
+      if (!/^\d{1,9}$/.test(t)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "must be a whole number of drafts, 0 or more" });
+        return z.NEVER;
+      }
+      return Number(t);
+    });
 
 const Env = z.object({
   BINHI_DATABASE_URL: z.string().min(1, "BINHI_DATABASE_URL (or DATABASE_URL) is required"),
@@ -43,7 +71,18 @@ const Env = z.object({
       }
       return d;
     }),
+  /** AI drafting on the server. Ships off. */
+  BINHI_AI_ENABLED: strictFlag,
+  /** Read from the environment only. Never logged or returned; issues about it never quote it. */
+  BINHI_OPENAI_API_KEY: z.string().optional(),
+  /** Drafts per UTC day shared by every Free and grandfathered account. */
+  BINHI_AI_FREE_DAILY: dailyCap(100),
+  /** Drafts per UTC day shared by every Plus and Pro account. */
+  BINHI_AI_PAID_DAILY: dailyCap(300),
 }).superRefine((e, ctx) => {
+  if (e.BINHI_AI_ENABLED && (e.BINHI_OPENAI_API_KEY ?? "").trim().length < 20) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_OPENAI_API_KEY"], message: "is required when BINHI_AI_ENABLED is true (at least 20 characters)" });
+  }
   if (e.BINHI_PLANS_ENFORCED && !e.BINHI_PLANS_CUTOFF) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_PLANS_CUTOFF"], message: "is required when BINHI_PLANS_ENFORCED is true (accounts created before it keep their current limits)" });
   }
@@ -84,6 +123,14 @@ export type Config = {
   plansEnforced?: boolean;
   /** Accounts created strictly before this keep the legacy limits. Always set when plansEnforced is true. */
   plansCutoff?: Date | null;
+  /** AI drafting (Task 5). Optional so a Config built by hand (the desktop's) keeps compiling; absent means off. */
+  aiEnabled?: boolean;
+  /** The deployment's OpenAI key, or null. Never logged, never sent to the page. */
+  openAiKey?: string | null;
+  aiFreeDaily?: number;
+  aiPaidDaily?: number;
+  /** Where drafts are sent: OpenAI, or a loopback test fake outside production. */
+  aiEndpoint?: string;
 };
 
 /**
@@ -142,5 +189,10 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): Config {
     verifyBaseUrl: (env.BINHI_VERIFY_BASE_URL ?? e.BINHI_PUBLIC_URL).replace(/\/$/, ""),
     plansEnforced: e.BINHI_PLANS_ENFORCED,
     plansCutoff: e.BINHI_PLANS_CUTOFF,
+    aiEnabled: e.BINHI_AI_ENABLED,
+    openAiKey: e.BINHI_OPENAI_API_KEY?.trim() ? e.BINHI_OPENAI_API_KEY.trim() : null,
+    aiFreeDaily: e.BINHI_AI_FREE_DAILY,
+    aiPaidDaily: e.BINHI_AI_PAID_DAILY,
+    aiEndpoint: resolveEndpoint(env, e.NODE_ENV === "production"),
   };
 }

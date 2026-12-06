@@ -21,7 +21,7 @@ export interface TestAppOptions {
 export async function testApp(overrides: Record<string, string> = {}, options: TestAppOptions = {}): Promise<BinhiApp> {
   await runMigrations(TEST_DATABASE_URL);
   const { db, sql } = createDb(TEST_DATABASE_URL);
-  if (options.truncate !== false) await sql`truncate binhi_users, binhi_sessions, binhi_sites, binhi_site_revisions, binhi_op_batches, binhi_assets, binhi_asset_blobs, binhi_publications, binhi_published_pages, binhi_form_submissions, binhi_audit_log, binhi_projects, binhi_library_assets, binhi_asset_usages, binhi_brand_kits, binhi_subscriptions cascade`;
+  if (options.truncate !== false) await sql`truncate binhi_users, binhi_sessions, binhi_sites, binhi_site_revisions, binhi_op_batches, binhi_assets, binhi_asset_blobs, binhi_publications, binhi_published_pages, binhi_form_submissions, binhi_audit_log, binhi_projects, binhi_library_assets, binhi_asset_usages, binhi_brand_kits, binhi_subscriptions, binhi_ai_usage cascade`;
   const config = loadConfig({
     BINHI_DATABASE_URL: TEST_DATABASE_URL,
     BINHI_SESSION_SECRET: "test-secret-test-secret-test-secret",
