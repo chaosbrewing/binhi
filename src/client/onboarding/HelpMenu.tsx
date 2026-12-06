@@ -39,7 +39,9 @@ export function HelpMenu() {
         const items = Array.from(popoverRef.current?.querySelectorAll<HTMLElement>("button, input") ?? []);
         const i = items.indexOf(document.activeElement as HTMLElement);
         if (items.length) {
+          // The key belongs to the menu: page shortcuts behind it (the design editor nudges the selected layer) must not see it.
           e.preventDefault();
+          e.stopPropagation();
           items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]!.focus();
         }
       }
