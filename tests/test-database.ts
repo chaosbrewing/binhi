@@ -1,4 +1,3 @@
-const DEFAULT_TEST_DATABASE_URL = "postgres://binhi:binhi_dev_pw@127.0.0.1:5432/binhi_test";
 const TEST_DATABASE_NAME = /(?:^|[_-])(test|testing|e2e|disposable)(?:[_-]|$)/i;
 
 function databaseIdentity(rawUrl: string): string {
@@ -13,13 +12,24 @@ function databaseIdentity(rawUrl: string): string {
  *
  * These tests truncate their target, so require a clearly test-named database
  * and reject any database that resolves to the app's configured database.
+ *
+ * There is no default address. A missing BINHI_TEST_DATABASE_URL used to fall back to a local PostgreSQL on its
+ * standard port, which on a developer machine is whatever service happens to run there. CI sets the variable
+ * explicitly (.github/workflows/ci.yml, job-level env), so it never relied on the fallback.
  */
 export function getTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   if (env.NODE_ENV === "production" || env.REPLIT_DEPLOYMENT) {
     throw new Error("Refusing destructive tests in a production runtime.");
   }
 
-  const rawUrl = env.BINHI_TEST_DATABASE_URL || DEFAULT_TEST_DATABASE_URL;
+  const rawUrl = env.BINHI_TEST_DATABASE_URL?.trim();
+  if (!rawUrl) {
+    throw new Error(
+      "BINHI_TEST_DATABASE_URL is not set. These tests empty the tables of their database, so they need a disposable " +
+        "PostgreSQL database that you name yourself, for example postgres://USER@HOST:PORT/binhi_something_test. " +
+        "No default is used: nothing is connected to until the variable is set.",
+    );
+  }
   let target: URL;
   try {
     target = new URL(rawUrl);

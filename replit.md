@@ -74,7 +74,7 @@ editor was not visually verified.
 
 **Do not point the integration tests at the workspace database.** `npm test`
 and local end-to-end tests truncate their target database and require a
-separate disposable `BINHI_TEST_DATABASE_URL`. Unit tests do not require it.
+separate disposable `BINHI_TEST_DATABASE_URL`, which has no default (unset, they stop with a message and connect to nothing). Unit tests do not require it.
 
 ## Publishing status
 

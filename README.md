@@ -70,7 +70,7 @@ See [`docs/RELEASE.md`](docs/RELEASE.md) for Replit.
 
 ```bash
 npm run typecheck   # client + server
-npm test            # unit + integration (uses disposable BINHI_TEST_DATABASE_URL or local binhi_test)
+npm test            # unit + integration (integration needs BINHI_TEST_DATABASE_URL set to a disposable database; there is no default)
 npm run build
 npm run test:e2e    # real Chromium: sign up → edit → publish → visit live site
 npm run test:e2e:studio   # real Chromium: dashboard → photo → library → design → templates → brand kits
