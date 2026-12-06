@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, ApiError } from "../api.js";
+import { api, ApiError, type PlanSummary } from "../api.js";
 import type { AuthMethods, SocialProvider } from "../../core/auth.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { OAuthCallbackNotice } from "../auth/OAuthCallbackNotice.js";
 import { Logo } from "../components/Logo.js";
+import { PlanUsage } from "./PlanUsage.js";
 import { HelpMenu } from "../onboarding/HelpMenu.js";
 import { clearPrefs } from "../templates/prefs.js";
 import "../auth/social-auth.css";
@@ -20,6 +21,8 @@ export function AccountPage() {
   const [busy, setBusy] = useState(false);
   const [reauthPassword, setReauthPassword] = useState("");
   const [reauthError, setReauthError] = useState<string | null>(null);
+  const [plan, setPlan] = useState<PlanSummary | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
 
   const refreshMethods = useCallback(async () => {
     setMethodsError(null);
@@ -30,6 +33,16 @@ export function AccountPage() {
     }
   }, []);
   useEffect(() => { void refreshMethods(); }, [refreshMethods]);
+
+  const loadPlan = useCallback(async () => {
+    setPlanError(null);
+    try {
+      setPlan(await api.plan());
+    } catch {
+      setPlanError("Could not load your plan and usage.");
+    }
+  }, []);
+  useEffect(() => { void loadPlan(); }, [loadPlan]);
 
   const providerLabel = (provider: SocialProvider) =>
     methods?.providers.find((item) => item.id === provider)?.label ?? (provider === "google" ? "Google" : "Apple");
@@ -186,6 +199,7 @@ export function AccountPage() {
             </>
           )}
         </section>
+        <PlanUsage data={plan} error={planError} onRetry={() => void loadPlan()} />
         <section className="danger-zone">
           <h2>Delete account</h2>
           <p className="muted">Deleting your account removes every website, image, revision and published page, plus your photo projects, designs, templates, brand kits and asset library. Published sites go offline immediately.</p>

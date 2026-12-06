@@ -3,6 +3,7 @@ import type { TemplateCard } from "../core/templates/library/card.js";
 import type { BrandBindings } from "../core/templates/library/catalog/designs/types.js";
 import type { BrandKitDocument, DesignDocument, PhotoProjectDocument, ProjectKind } from "../core/creative/index.js";
 import type { AuthMethods, OAuthIntent, ProviderStatus, SocialProvider } from "../core/auth.js";
+import type { PlanId, PlanLimits } from "../core/plans.js";
 
 export class ApiError extends Error {
   constructor(
@@ -197,6 +198,13 @@ export interface BrandKit {
   updatedAt: string;
 }
 
+/** What the account may hold and what it holds now. The numbers come from the server. */
+export interface PlanSummary {
+  plan: PlanId;
+  limits: PlanLimits;
+  usage: { sites: number; projects: number };
+}
+
 export const api = {
   me: () => request<{ user: User | null; signupEnabled: boolean }>("GET", "/api/auth/me"),
   authProviders: () => request<{ providers: ProviderStatus[] }>("GET", "/api/auth/providers"),
@@ -208,6 +216,7 @@ export const api = {
   signup: (email: string, password: string, displayName: string) => request<{ user: User }>("POST", "/api/auth/signup", { email, password, displayName }),
   login: (email: string, password: string) => request<{ user: User }>("POST", "/api/auth/login", { email, password }),
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout"),
+  plan: () => request<PlanSummary>("GET", "/api/account/plan"),
   deleteAccount: (password?: string) => request<{ ok: true }>("DELETE", "/api/auth/account", password ? { password } : undefined),
   templates: () => request<{ templates: TemplateSummary[] }>("GET", "/api/templates"),
   templateTaxonomy: () => request<TemplateTaxonomy>("GET", "/api/template-library/taxonomy"),
