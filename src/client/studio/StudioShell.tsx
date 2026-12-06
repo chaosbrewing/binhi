@@ -6,6 +6,7 @@ import { Logo } from "../components/Logo.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { STUDIO_NAVIGATION } from "./navigation.js";
 import { HelpMenu } from "../onboarding/HelpMenu.js";
+import { useAiStatus } from "../ai/aiClient.js";
 import "./studio.css";
 
 type StudioShellProps = { children: ReactNode; variant?: "topbar" | "sidebar" };
@@ -16,6 +17,8 @@ export function StudioShell({ children }: StudioShellProps) {
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // AI drafting (Task 5): the entry exists only while the server says the feature is on.
+  const { status: ai } = useAiStatus();
   const accountName = user?.displayName || "Account";
   const accountInitial = accountName.trim().charAt(0).toUpperCase() || "A";
 
@@ -61,6 +64,15 @@ export function StudioShell({ children }: StudioShellProps) {
               ))}
             </section>
           ))}
+          {ai?.enabled ? (
+            <section className="studio-nav-section" aria-labelledby="studio-nav-ai">
+              <span id="studio-nav-ai" className="studio-nav-section-label">AI</span>
+              <Link to="/ai" aria-current={location.pathname === "/ai" ? "page" : undefined} className="studio-side-link" title={sidebarCollapsed ? "AI drafting" : undefined}>
+                <span className="studio-side-icon" aria-hidden="true"><I.rocket /></span>
+                <span className="studio-side-label">AI drafting</span>
+              </Link>
+            </section>
+          ) : null}
         </nav>
       </aside>
       <div className="studio-shell-body">

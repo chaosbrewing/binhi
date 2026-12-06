@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { DRAFT_NOTICE } from "../../../core/ai/notice.js";
 import { api, type BrandKit, type LibraryAsset } from "../../api.js";
 import { DESIGN_LIMITS, fontStack, type DesignLayer, type TextLayer } from "../../../core/creative/index.js";
 import { FONT_STACKS } from "../../../core/schema/document.js";
@@ -35,6 +36,9 @@ function layerLabel(layer: DesignLayer): string {
 export function DesignEditor() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  // Set by Home when this design was just drafted by AI (Task 5, as on the desktop).
+  const aiDraft = (useLocation().state as { aiDraft?: boolean } | null)?.aiDraft === true;
+  const [aiNoticeClosed, setAiNoticeClosed] = useState(false);
   const toast = useToast();
   const editor = useDesignEditor(projectId);
   const { project, doc, selectedId, saveState, error, canUndo, canRedo } = editor.state;
@@ -205,6 +209,12 @@ export function DesignEditor() {
             <button className="btn btn-sm" disabled={!doc} onClick={() => setPicker("new")}><I.image /> Image</button>
           </div>
         </header>
+        {aiDraft && !aiNoticeClosed && (
+          <div className="design-banner ai-draft-notice">
+            <span role="status">{DRAFT_NOTICE}</span>
+            <button className="btn btn-sm btn-ghost" onClick={() => setAiNoticeClosed(true)}>Dismiss</button>
+          </div>
+        )}
         {error && doc && (
           <div className="design-banner" role="alert">
             <span>{error}</span>

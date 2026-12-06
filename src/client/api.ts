@@ -205,6 +205,14 @@ export interface PlanSummary {
   usage: { sites: number; projects: number };
 }
 
+/** AI drafting for the signed-in account (Task 5). `enabled` is false while the feature is off. */
+export interface AiStatus {
+  enabled: boolean;
+  plan: PlanId;
+  used: number;
+  limit: number;
+}
+
 export const api = {
   me: () => request<{ user: User | null; signupEnabled: boolean }>("GET", "/api/auth/me"),
   authProviders: () => request<{ providers: ProviderStatus[] }>("GET", "/api/auth/providers"),
@@ -217,6 +225,8 @@ export const api = {
   login: (email: string, password: string) => request<{ user: User }>("POST", "/api/auth/login", { email, password }),
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout"),
   plan: () => request<PlanSummary>("GET", "/api/account/plan"),
+  aiStatus: () => request<AiStatus>("GET", "/api/ai/status"),
+  aiDraft: (sentence: string, signal?: AbortSignal) => request<{ projectId: string; remaining: number }>("POST", "/api/ai/drafts", { sentence }, { signal }),
   deleteAccount: (password?: string) => request<{ ok: true }>("DELETE", "/api/auth/account", password ? { password } : undefined),
   templates: () => request<{ templates: TemplateSummary[] }>("GET", "/api/templates"),
   templateTaxonomy: () => request<TemplateTaxonomy>("GET", "/api/template-library/taxonomy"),

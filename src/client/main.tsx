@@ -24,6 +24,7 @@ const LibraryPage = lazy(() => import("./studio/LibraryPage.js").then((m) => ({ 
 const TemplatesPage = lazy(() => import("./templates/TemplatesPage.js").then((m) => ({ default: m.TemplatesPage })));
 const BrandKitsPage = lazy(() => import("./studio/BrandKitsPage.js").then((m) => ({ default: m.BrandKitsPage })));
 const DesignStudioHome = lazy(() => import("./studio/design/DesignStudioHome.js").then((m) => ({ default: m.DesignStudioHome })));
+const AiPage = lazy(() => import("./ai/AiPage.js").then((m) => ({ default: m.AiPage })));
 const DesignEditor = lazy(() => import("./studio/design/DesignEditor.js").then((m) => ({ default: m.DesignEditor })));
 
 function RequireAuth({ children }: { children: React.ReactElement }) {
@@ -60,6 +61,7 @@ function App() {
       <Route path="/studio/pdf" element={<RequireAuth><DeferredRoute><ComingSoon tool="pdf" /></DeferredRoute></RequireAuth>} />
       <Route path="/sites/new" element={<RequireAuth><DeferredRoute><NewSite /></DeferredRoute></RequireAuth>} />
       <Route path="/sites/:siteId/edit" element={<RequireAuth><DeferredRoute><EditorRoute /></DeferredRoute></RequireAuth>} />
+      <Route path="/ai" element={<RequireAuth><DeferredRoute><AiPage /></DeferredRoute></RequireAuth>} />
       <Route path="/account" element={<RequireAuth><DeferredRoute><AccountPage /></DeferredRoute></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
