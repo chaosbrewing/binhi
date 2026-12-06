@@ -234,3 +234,54 @@ describe("purge for deleted accounts", () => {
     expect(await blobsPresent(gone.storageKeys)).toBe(0);
   });
 });
+
+/**
+ * The script says which database it is about to purge (host and name, never the user or the password), before it
+ * purges, so a wrong BINHI_DATABASE_URL (or a DATABASE_URL that BINHI_DATABASE_URL does not override) is seen in time.
+ */
+describe("scripts/purge-deleted.mjs names its target before it purges", () => {
+  const scriptEnv = (url: string, extra: Record<string, string> = {}) => ({
+    ...process.env,
+    BINHI_DATABASE_URL: url,
+    BINHI_SESSION_SECRET: "test-secret-test-secret-test-secret",
+    BINHI_PUBLIC_URL: "https://binhi.test",
+    NODE_ENV: "test",
+    BINHI_PURGE_AFTER_DAYS: "30",
+    ...extra,
+  });
+  const run = (env: NodeJS.ProcessEnv) => spawnSync(process.execPath, ["--import", "tsx", "scripts/purge-deleted.mjs"], { cwd: root, env, encoding: "utf8", timeout: 60_000 });
+
+  it("prints the host and database name, and never the user or the password", () => {
+    // Nothing listens on port 1: the script prints its target, then fails to connect. No database is touched.
+    const r = run(scriptEnv("postgres://marker_user:PW-MARKER-xyz@127.0.0.1:1/binhi_marker_test"));
+    const all = `${r.stdout}\n${r.stderr}`;
+    expect(r.stdout).toContain("Target database: host 127.0.0.1:1, name binhi_marker_test");
+    expect(all).not.toContain("marker_user");
+    expect(all).not.toContain("PW-MARKER-xyz");
+    expect(r.status).not.toBe(0);
+  });
+
+  it("prints the target before the purge result, for the real (disposable) test database", () => {
+    const target = new URL(TEST_DATABASE_URL);
+    const r = run(scriptEnv(TEST_DATABASE_URL));
+    expect(r.status, r.stderr).toBe(0);
+    const named = r.stdout.indexOf(`Target database: host ${target.hostname}${target.port ? `:${target.port}` : ""}, name ${decodeURIComponent(target.pathname.slice(1))}`);
+    const purged = r.stdout.indexOf("deleted account");
+    expect(named).toBeGreaterThanOrEqual(0);
+    expect(purged).toBeGreaterThan(named);
+    if (target.password) expect(r.stdout).not.toContain(decodeURIComponent(target.password));
+  });
+
+  it("uses BINHI_DATABASE_URL over DATABASE_URL, and the target line shows the one that wins", () => {
+    const r = run(scriptEnv("postgres://u:p@127.0.0.1:1/binhi_winner_test", { DATABASE_URL: "postgres://u:p@127.0.0.1:2/binhi_loser_test" }));
+    expect(r.stdout).toContain("name binhi_winner_test");
+    expect(r.stdout).not.toContain("binhi_loser_test");
+  });
+
+  it("does not print a target when nothing will be purged (the purge is off)", () => {
+    const r = run(scriptEnv("postgres://u:p@127.0.0.1:1/binhi_marker_test", { BINHI_PURGE_AFTER_DAYS: "" }));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("nothing was purged");
+    expect(r.stdout).not.toContain("Target database");
+  });
+});

@@ -24,6 +24,18 @@ if (config.purgeAfterDays == null) {
   process.exit(0);
 }
 
+// Say which database this is, before anything is purged: host and name only, never the user or the password.
+// BINHI_DATABASE_URL wins over DATABASE_URL (src/server/config.ts), so a wrong one is easy to miss without this line.
+let target;
+try {
+  const url = new URL(config.databaseUrl);
+  target = `host ${url.hostname}${url.port ? `:${url.port}` : ""}, name ${decodeURIComponent(url.pathname.replace(/^[/]/, ""))}`;
+} catch {
+  console.error("The database address is not a readable URL; nothing was purged.");
+  process.exit(1);
+}
+console.log(`Target database: ${target}`);
+
 const { createDb } = await load("db/client.js");
 const { DiskStorage, PostgresBlobStorage } = await load("assets/storage.js");
 const { purgeDeletedAccounts } = await load("account/purge.js");
