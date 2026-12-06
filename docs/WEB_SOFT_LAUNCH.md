@@ -42,7 +42,12 @@ These are yours to resolve. Until they are, nobody is charged and AI stays off i
 
 **(g) Rerun the whole end-to-end set on the exact release commit.** Several results in `docs/WEB_BUILD_LOG.md` are on older commits. Task 8's results are on one commit (named in the log); the release commit will be a later one.
 
-**(h) The website-editor keyboard test fails sometimes.** `npm run test:e2e` fails now and then with a `TimeoutError` waiting for `#c-text`. It comes from a known editor bug about element ids. It is tracked separately and is not fixed here. A failure with that exact message is not new. Any other failure is.
+**(h) The website-editor keyboard test fails sometimes.**
+- `npm run test:e2e` fails now and then with a `TimeoutError` waiting for `#c-text`. The failure is intermittent. It is not fixed.
+- An investigation on 2026-12-07 attributed it to a mismatch between the ids the website editor and the server give to a just-inserted element. An edit to that element is sent with the editor's id, the server rejects it with 422, and the editor reloads the server's state, which removes the edit and the selection. The test passes only when it sees the edit in the short time before that reload.
+- That attribution comes from instrumented runs, not from a fix. It is not proven that this is the only cause, and it is not fully understood. Open points: one other failure (a connection failure) was seen once and never reproduced, whether the desktop app shares the problem was not checked, and whether the other editing operations fail the same way in a browser was not tested.
+- It is tracked separately. The numbers and the unknowns are in `docs/WEB_BUILD_LOG.md`, section "Keyboard e2e investigation (2026-12-07)".
+- Any failure with a different message must be investigated, not set aside. Every failure of this test is recorded, including this one.
 
 ## 2. What was tested, and what was not
 
@@ -52,7 +57,7 @@ Tested, on a developer PC, with PostgreSQL 14: the server rules, the screens, th
 
 | Part | What was used instead | Not verified |
 |---|---|---|
-| Billing | A built-in fake provider (`FakeProvider`). Events are signed with a fixed test secret that lives only in the test code. | Any real payment provider: checkout page, portal, signatures, retries, refunds, tax, real webhook shapes. No real card, key or customer exists in this work. |
+| Billing | A built-in fake provider (`FakeProvider`). Events are signed with a fixed test secret that sits in the shipped source (`src/server/billing/fake.ts`). That is harmless only because the fake provider is refused in production. | Any real payment provider: checkout page, portal, signatures, retries, refunds, tax, real webhook shapes. No real card, key or customer exists in this work. |
 | AI drafting | A fake OpenAI service on the same machine (loopback), and a marker key. | The real OpenAI API: real answers, real errors, real limits, real cost, the model name `gpt-6-luna`, `store: false` being honoured. No real OpenAI call was made. |
 | Hosting | The app run locally. | Replit Autoscale: the proxy time limit, several instances sharing one database, secrets and publishing steps. |
 | Purge | Synthetic accounts in a throwaway database. | A real deletion on real data, and a person checking the result. |
@@ -65,10 +70,11 @@ The smoke script `scripts/smoke.mjs` was edited and tested only against a stub s
 ## 3. Before you publish, in order
 
 1. **Database snapshot.** In Replit, take a snapshot or restore point of the production database. If there is no snapshot feature, make a read-only `pg_dump` kept outside the repository. Write down the time. This is step 1.1 of `docs/RELEASE_CHECKLIST_PHASE1.md`.
-2. **Read the schema diff.** Replit Publish shows a development-to-production schema diff. Production never runs migrations itself. The diff should list only this, from migrations 0005 to 0008:
+2. **Read the schema diff.** Replit Publish shows a development-to-production schema diff. Production never runs migrations itself. If production already has migrations 0000 to 0004, the diff should list only this, from migrations 0005 to 0008:
    - three new tables: `binhi_subscriptions`, `binhi_ai_usage`, `binhi_billing_events`, with their indexes and foreign keys;
    - three new empty columns on `binhi_users`: `terms_accepted_at`, `terms_version`, `purged_at`.
-   If it shows a drop, a rename or a changed column, stop. This is step 2.2 of the Phase 1 checklist. The old build running on the new schema was tested only for migration 0001, not for 0005 to 0008.
+   If production is behind, expect earlier migrations too, from the first one it lacks. Stop and read them before you go on.
+   If the diff shows a drop, a rename or a changed column, stop. This is step 2.2 of the Phase 1 checklist. Running the old build on the new schema was checked only for migration 0001 (see the Phase 1 checklist). No such check is recorded for 0005 to 0008.
 3. **Secrets in Replit.** Keep all four flags unset or `false`. You can add the secrets now. They do nothing while their flag is off.
    - `BINHI_OPENAI_API_KEY`: the key. Use a separate OpenAI project made only for BINHI. Never put it in a file or a chat.
    - **OpenAI monthly limit.** In that OpenAI project set a hard monthly spending limit you can afford to lose. This is required. The daily caps count drafts, not money, and sign-up is open.
@@ -115,6 +121,7 @@ Changing `BINHI_TERMS_VERSION` later asks everyone to accept again.
 
 Set `BINHI_PLANS_CUTOFF` and `BINHI_PLANS_ENFORCED=true` together. Enforcement without a cutoff stops the app starting.
 - The cutoff is an ISO date, for example `2027-01-01T00:00:00Z`. Accounts created before it keep the old limits ("Current plan"). Accounts created at or after it are Free.
+- Set the first cutoff at or after the moment you turn enforcement on. A cutoff in the past turns every account made since then into Free at once.
 - Pick it once. Do not move it earlier afterwards: accounts made between the two dates would drop from the old limits to Free.
 
 Check after publishing:
@@ -182,7 +189,10 @@ These come from the drafts in `docs/legal/`. They are not legal advice and nobod
 3. **Practice run.** Hold the practice run in `docs/legal/DRAFT-incident-runbook.md`, section "Before launch". Pretend the OpenAI key was posted publicly. Time how long it takes to rotate it in Replit and turn AI off. Record the time here: ________ . Also check the incident lead and a stand-in can reach the Replit account, the snapshot tool and the provider dashboard.
 4. **Purge.**
    - Decide `BINHI_PURGE_AFTER_DAYS`. It is the number of days after deletion before content is removed. Billing records are kept; how long is counsel's decision.
-   - Run the purge once on a **copy** of the database (a restore of the snapshot from section 3), never on production for the first run. Use the same settings as the server, but with `BINHI_DATABASE_URL` pointing at the copy, and run `npm run purge:deleted`. If media is stored on disk, point `BINHI_MEDIA_DIR` at a copy too.
+   - Run the purge once on a **copy** of the database, never on production for the first run. Make the copy by restoring the snapshot or dump **into a separate, new database**. Never restore over the production database, and do not use a restore feature that replaces it in place.
+   - Before you run it, check where it will point. `BINHI_DATABASE_URL` wins over `DATABASE_URL`. In a Replit shell `DATABASE_URL` is usually set, so set `BINHI_DATABASE_URL` yourself to the copy. Then print where it points, without the password: `node -e "const u=new URL(process.env.BINHI_DATABASE_URL||process.env.DATABASE_URL);console.log(u.hostname,u.pathname)"`. It must show the copy, not production.
+   - Then run `npm run purge:deleted` with `BINHI_PURGE_AFTER_DAYS` set. The script prints one line first, `Target database: host ..., name ...` (never the user or the password), and then purges at once. It does not ask. Keep that line as the record of what it used.
+   - If media is stored on disk, point `BINHI_MEDIA_DIR` at a copy too.
    - Check one deleted account by hand: its content and files are gone, other accounts are untouched, and an account that had a subscription keeps a stub row.
    - Only after that, and after a person has checked a real deletion, may the privacy text say more than "marked deleted, not erased".
    - Nothing runs the purge on a schedule. You run it on purpose.
