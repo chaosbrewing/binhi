@@ -19,6 +19,7 @@
     "test:unit": "vitest run tests/unit",
     "test:e2e": "node --import tsx e2e/run.ts",
     "test:e2e:studio": "node --import tsx e2e/studio.ts",
+    "test:e2e:onboarding": "node --import tsx e2e/onboarding.ts",
     "test:e2e:templates": "node --import tsx e2e/templates.ts",
     "templates:assets": "node --import tsx scripts/templates/build-assets.ts",
     "templates:assets:check": "node --import tsx scripts/templates/build-assets.ts --check",

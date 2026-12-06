@@ -1,0 +1,612 @@
+/*
+ * BINHI-ONBOARD-001: Celadon Garden tokens and ORIGIN Glass materials for the
+ * tutorial surfaces only.
+ *
+ * Status of the values: BINHI-local. ORIGIN Glass v0.3.0-review.3 is a review
+ * candidate and has NOT been authorised for production, so nothing here claims
+ * to be a canonical ORIGIN token (hence the --onb-* names). The ten Celadon
+ * Garden values come from the founder's v2.1 directive; Jade Deep #2F735D and
+ * Jade Light #599E89 are derived, because Jade #398C72 measures 4.06:1 with a
+ * white label and 3.85:1 with Soft Ivory (docs/desktop/BINHI-ONBOARD-001/03-…).
+ * The application's own tokens (--bg, --accent, --focus, …) are not changed.
+ *
+ * Materials (OG-003 architecture): step card and Welcome/Completion shells are
+ * G3 Floating, Frosted; all text sits on an opaque G0 plate inset 8px inside the
+ * shell; progress is a G2 tile on the plate; one G4 perimeter at a time, never
+ * on a step card. There is no scrim anywhere: the artboard is never tinted,
+ * blurred or dimmed. At most two backdrop-filter layers nest (the existing
+ * topbar/sidebar plus one tutorial surface).
+ */
+
+.binhi-onboarding {
+  /* Celadon Garden, light */
+  --onb-canvas: #e5f3e9; /* Pale Celadon */
+  --onb-tint: #d4f0e4; /* Mint Mist */
+  --onb-plate: #faf9f4; /* Soft Ivory */
+  --onb-text: #163f35; /* Deep Forest */
+  --onb-muted: #52635a; /* BINHI muted, re-measured on these plates */
+  --onb-action: #2f735d; /* Jade Deep (derived) */
+  --onb-on-action: #ffffff;
+  --onb-link: #2f735d;
+  --onb-focus: #2f735d;
+  --onb-progress-track: #ace1c4; /* Celadon */
+  --onb-progress-fill: #2f735d;
+  --onb-jade: #398c72; /* ring accent and large type only */
+  --onb-celadon: #ace1c4;
+  --onb-accent-lavender: #b9a2e8; /* ornament only */
+  --onb-accent-gold: #e7b65b; /* ornament only */
+  --onb-ring: #2f735d;
+  --onb-halo: rgba(172, 225, 196, 0.9);
+  --onb-hover-mix: #000000;
+  --onb-shadow: 0 8px 28px rgba(22, 63, 53, 0.18), 0 2px 6px rgba(22, 63, 53, 0.1);
+  --onb-rim: rgba(255, 255, 255, 0.75);
+  --onb-glow: none;
+  /* ORIGIN Glass v0.3 motion candidates (OG-004) */
+  --onb-dur-micro: 120ms;
+  --onb-dur-standard: 220ms;
+  --onb-dur-enter: 320ms;
+  --onb-dur-exit: 180ms;
+  --onb-ease: cubic-bezier(0.2, 0, 0, 1);
+  font-family: var(--font, system-ui, sans-serif);
+  color: var(--onb-text);
+}
+
+/* Celadon Garden, dark: explicit data-theme or the system preference, the same selectors the app uses. */
+:root[data-theme="dark"] .binhi-onboarding {
+  --onb-canvas: #101d1a; /* Midnight Forest */
+  --onb-tint: #202c29; /* Charcoal */
+  --onb-plate: #202c29;
+  --onb-text: #faf9f4;
+  --onb-muted: #a7b7ae;
+  --onb-action: #ace1c4; /* Celadon */
+  --onb-on-action: #101d1a;
+  --onb-link: #599e89; /* Jade Light (derived) */
+  --onb-focus: #ace1c4;
+  --onb-progress-track: #101d1a;
+  --onb-progress-fill: #ace1c4;
+  --onb-ring: #ace1c4;
+  --onb-halo: rgba(185, 162, 232, 0.4);
+  --onb-hover-mix: #ffffff;
+  --onb-shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --onb-rim: rgba(229, 243, 233, 0.24);
+  --onb-glow: 0 0 12px rgba(172, 225, 196, 0.35);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .binhi-onboarding {
+    --onb-canvas: #101d1a;
+    --onb-tint: #202c29;
+    --onb-plate: #202c29;
+    --onb-text: #faf9f4;
+    --onb-muted: #a7b7ae;
+    --onb-action: #ace1c4;
+    --onb-on-action: #101d1a;
+    --onb-link: #599e89;
+    --onb-focus: #ace1c4;
+    --onb-progress-track: #101d1a;
+    --onb-progress-fill: #ace1c4;
+    --onb-ring: #ace1c4;
+    --onb-halo: rgba(185, 162, 232, 0.4);
+    --onb-hover-mix: #ffffff;
+    --onb-shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.4);
+    --onb-rim: rgba(229, 243, 233, 0.24);
+    --onb-glow: 0 0 12px rgba(172, 225, 196, 0.35);
+  }
+}
+
+.binhi-onboarding *,
+.binhi-onboarding *::before,
+.binhi-onboarding *::after {
+  box-sizing: border-box;
+}
+
+/* ---------- G3 Floating shell (Frosted) with an opaque G0 reading plate ---------- */
+.onb-shell {
+  position: relative;
+  padding: 8px;
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--onb-tint) 84%, transparent);
+  -webkit-backdrop-filter: blur(28px) saturate(1.1);
+  backdrop-filter: blur(28px) saturate(1.1);
+  border: 1px solid color-mix(in srgb, var(--onb-text) 18%, transparent);
+  box-shadow: inset 0 1px 0 var(--onb-rim), var(--onb-shadow);
+}
+.onb-plate {
+  position: relative;
+  background: var(--onb-plate);
+  color: var(--onb-text);
+  border-radius: 16px;
+  padding: 16px 18px;
+}
+
+/* ---------- Welcome and Completion (modal, no scrim) ---------- */
+.onb-dialog-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  /* Deliberately transparent: nothing is dimmed. The layer only keeps pointer and focus inside the dialog. */
+  background: transparent;
+}
+.onb-dialog {
+  width: min(520px, 92vw);
+  border-radius: 28px;
+  animation: onb-enter var(--onb-dur-enter) var(--onb-ease) both;
+}
+.onb-dialog .onb-plate {
+  border-radius: 20px;
+  padding: 24px;
+}
+/* G4 perimeter: one 2px segmented ring, on one dialog at a time, never on a step card */
+.onb-dialog::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 2px;
+  background: conic-gradient(from 200deg, var(--onb-celadon), var(--onb-accent-lavender), var(--onb-accent-gold) 62%, var(--onb-celadon));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0.85;
+}
+.onb-mark {
+  display: block;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 12px;
+  color: var(--onb-action);
+  animation: onb-settle var(--onb-dur-enter) var(--onb-ease) both;
+}
+.onb-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--onb-text);
+}
+.onb-dialog p {
+  margin: 0 0 12px;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--onb-text);
+}
+.onb-dialog .onb-note {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--onb-muted);
+  margin: 16px 0 0;
+}
+.onb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* ---------- Buttons: 44px targets ---------- */
+.onb-btn {
+  appearance: none;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: 1px solid var(--onb-text);
+  background: var(--onb-plate);
+  color: var(--onb-text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--onb-dur-micro) var(--onb-ease), transform var(--onb-dur-micro) var(--onb-ease);
+}
+.onb-btn:hover {
+  background: color-mix(in srgb, var(--onb-plate) 92%, var(--onb-text));
+}
+.onb-btn:active {
+  transform: translateY(1px);
+}
+.onb-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.onb-btn-primary {
+  background: var(--onb-action);
+  color: var(--onb-on-action);
+  border-color: var(--onb-action);
+  box-shadow: var(--onb-glow);
+}
+.onb-btn-primary:hover {
+  background: color-mix(in srgb, var(--onb-action) 92%, var(--onb-hover-mix));
+}
+.onb-text-btn {
+  appearance: none;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--onb-text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.onb-icon-btn {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -8px -8px -8px 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--onb-text);
+  cursor: pointer;
+}
+.onb-icon-btn:hover {
+  background: color-mix(in srgb, var(--onb-text) 8%, transparent);
+}
+.binhi-onboarding :focus-visible {
+  outline: 2px solid var(--onb-focus);
+  outline-offset: 2px;
+}
+
+/* ---------- Step card (non-modal, G3, no G4) ---------- */
+.onb-card {
+  position: fixed;
+  z-index: 800;
+  width: 340px;
+  max-width: min(340px, 92vw);
+  min-width: 280px;
+  border-radius: 24px;
+  transition: left var(--onb-dur-standard) var(--onb-ease), top var(--onb-dur-standard) var(--onb-ease);
+  animation: onb-enter var(--onb-dur-enter) var(--onb-ease) both;
+}
+.onb-card:focus {
+  outline: none;
+}
+.onb-card .onb-plate {
+  padding: 16px 20px;
+}
+.onb-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.onb-card .onb-count {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--onb-muted);
+  letter-spacing: 0.02em;
+}
+.onb-card h2 {
+  margin: 4px 0 6px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--onb-text);
+}
+.onb-card h2:focus {
+  outline: none;
+}
+.onb-card h2:focus-visible {
+  outline: 2px solid var(--onb-focus);
+  outline-offset: 2px;
+}
+.onb-card p {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--onb-text);
+}
+.onb-card .onb-hint {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--onb-text) 40%, transparent);
+  background: color-mix(in srgb, var(--onb-celadon) 24%, var(--onb-plate));
+}
+.onb-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.onb-done svg {
+  flex: none;
+  color: var(--onb-action);
+}
+/* G2 Crystal tile on the plate holds the progress */
+.onb-progress-tile {
+  margin: 8px 0 4px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--onb-tint) 60%, var(--onb-plate));
+  border: 1px solid color-mix(in srgb, var(--onb-text) 24%, transparent);
+}
+.onb-progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  appearance: none;
+  border: 1px solid var(--onb-text);
+  border-radius: 999px;
+  background: var(--onb-progress-track);
+  overflow: hidden;
+}
+.onb-progress::-webkit-progress-bar {
+  background: var(--onb-progress-track);
+}
+.onb-progress::-webkit-progress-value {
+  background: var(--onb-progress-fill);
+  transition: width var(--onb-dur-standard) var(--onb-ease);
+}
+.onb-card-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.onb-card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  margin-top: 4px;
+}
+
+/* ---------- Spotlight: a ring, never a scrim ---------- */
+.onb-ring {
+  position: fixed;
+  z-index: 790;
+  pointer-events: none;
+  border: 2px solid var(--onb-ring);
+  box-shadow: 0 0 0 4px var(--onb-halo);
+  transition: left var(--onb-dur-standard) var(--onb-ease), top var(--onb-dur-standard) var(--onb-ease), width var(--onb-dur-standard) var(--onb-ease), height var(--onb-dur-standard) var(--onb-ease);
+}
+
+/* ---------- Help popover and Resume prompt (G3) ---------- */
+.onb-help-btn {
+  white-space: nowrap;
+}
+.onb-popover {
+  position: fixed;
+  z-index: 1050;
+  width: 280px;
+  max-width: 92vw;
+  border-radius: 24px;
+  animation: onb-enter var(--onb-dur-standard) var(--onb-ease) both;
+}
+.onb-popover h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.onb-popover h3 {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--onb-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.onb-popover p {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.onb-menu-item {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 4px;
+  padding: 0 12px;
+  text-align: left;
+  border-radius: 12px;
+  border: 1px solid var(--onb-text);
+  background: var(--onb-plate);
+  color: var(--onb-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.onb-menu-item:hover {
+  background: color-mix(in srgb, var(--onb-plate) 92%, var(--onb-text));
+}
+.onb-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.onb-switch input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--onb-action);
+}
+.onb-shortcuts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 18px;
+}
+.onb-shortcuts li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.onb-shortcuts kbd {
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.onb-resume {
+  position: fixed;
+  z-index: 1050;
+  top: 72px;
+  right: 16px;
+  width: 300px;
+  max-width: 92vw;
+  border-radius: 24px;
+  animation: onb-enter var(--onb-dur-enter) var(--onb-ease) both;
+}
+.onb-resume p {
+  margin: 0 0 4px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.onb-skiplink {
+  position: fixed;
+  left: 8px;
+  top: -80px;
+  z-index: 1200;
+  padding: 10px 14px;
+  min-height: 44px;
+  border-radius: 12px;
+  background: var(--onb-plate);
+  color: var(--onb-text);
+  border: 2px solid var(--onb-text);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.onb-skiplink:focus {
+  top: 8px;
+}
+.onb-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes onb-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes onb-settle {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------- Fallbacks: opaque G0 plates, readable by construction ---------- */
+.binhi-onboarding[data-solid="true"] .onb-shell {
+  background: var(--onb-plate);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .binhi-onboarding .onb-shell {
+    background: var(--onb-plate);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .binhi-onboarding .onb-shell {
+    background: var(--onb-plate);
+  }
+}
+.binhi-onboarding[data-solid="true"] .onb-dialog::before,
+.binhi-onboarding[data-solid="true"] .onb-btn-primary {
+  box-shadow: none;
+}
+
+/* ---------- Reduced motion: no transitions, no entrance travel, nothing loops ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .binhi-onboarding *,
+  .binhi-onboarding *::before,
+  .binhi-onboarding *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .binhi-onboarding .onb-progress::-webkit-progress-value {
+    transition: none !important;
+  }
+}
+
+/* ---------- Forced colours: system colours, no decorative halos ---------- */
+@media (forced-colors: active) {
+  .onb-shell,
+  .onb-plate,
+  .onb-popover .onb-plate {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .onb-dialog::before {
+    display: none;
+  }
+  .onb-ring {
+    border: 3px solid Highlight;
+    box-shadow: none;
+  }
+  .onb-btn,
+  .onb-menu-item {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+    box-shadow: none;
+  }
+  .onb-btn-primary {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .onb-progress {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .onb-progress::-webkit-progress-bar {
+    background: Canvas;
+  }
+  .onb-progress::-webkit-progress-value {
+    background: Highlight;
+  }
+  .onb-mark {
+    color: CanvasText;
+  }
+}

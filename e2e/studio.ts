@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { getTestDatabaseUrl } from "../tests/test-database.js";
 import { runMigrations } from "../src/server/db/migrate.js";
 import { inspectRaster, PHOTO_LIMITS } from "../src/core/media/photo.js";
+import { dismissWelcome } from "./onboarding-helpers.js";
 
 if (process.env.BINHI_E2E_BASE || process.argv.includes("--remote")) throw new Error("Studio tests run only against a local disposable test database.");
 const database = getTestDatabaseUrl();
@@ -110,6 +111,7 @@ try {
   /* ---------------------------------------------------------------- dashboard */
   await page.goto(base);
   await page.getByRole("heading", { name: "What will you create today?" }).waitFor();
+  await dismissWelcome(page);
   const primaryNav = page.getByRole("navigation", { name: "Primary navigation" });
   for (const group of ["Workspace", "Create", "Resources"]) {
     await primaryNav.getByText(group, { exact: true }).waitFor();

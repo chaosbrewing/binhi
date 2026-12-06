@@ -6,6 +6,7 @@ import { SignIn, SignUp } from "./auth/AuthScreens.js";
 import { ToastProvider } from "./components/Toast.js";
 import { applyStoredTheme } from "./theme.js";
 import { StudioHome } from "./studio/StudioHome.js";
+import { StudioOnboarding } from "./onboarding/StudioOnboarding.js";
 import "./styles/app.css";
 import "./studio/studio.css";
 import "./studio/design/fonts.css";
@@ -71,6 +72,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <AuthProvider>
         <ToastProvider>
           <App />
+          <StudioOnboarding />
         </ToastProvider>
       </AuthProvider>
     </BrowserRouter>

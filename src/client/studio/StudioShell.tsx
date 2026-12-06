@@ -5,6 +5,7 @@ import { I } from "../components/Icons.js";
 import { Logo } from "../components/Logo.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { STUDIO_NAVIGATION } from "./navigation.js";
+import { HelpMenu } from "../onboarding/HelpMenu.js";
 import "./studio.css";
 
 type StudioShellProps = { children: ReactNode; variant?: "topbar" | "sidebar" };
@@ -68,6 +69,7 @@ export function StudioShell({ children }: StudioShellProps) {
             <I.menu />
           </button>
           <nav className="studio-shell-actions" aria-label="Account">
+            <HelpMenu />
             <ThemeToggle />
             <Link to="/account" className="studio-account-pill" aria-label={`Open account settings for ${accountName}`}>{accountInitial}</Link>
             <button className="btn btn-ghost" onClick={signOut}>Sign out</button>

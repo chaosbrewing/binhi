@@ -6,6 +6,7 @@ import { relative } from "../../utils/relativeTime.js";
 import { useToast } from "../../components/Toast.js";
 import { I } from "../../components/Icons.js";
 import { StudioShell } from "../StudioShell.js";
+import { signals } from "../../onboarding/signals.js";
 
 export function DesignStudioHome() {
   const navigate = useNavigate();
@@ -33,9 +34,11 @@ export function DesignStudioHome() {
     try {
       const { project } = await api.createProject("design", projectName, createDesignDocument(width, height));
       toast("Design created", "success");
+      signals.designCreated(project.id);
       navigate(`/studio/design/${project.id}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Could not create the design");
+      signals.designCreateFailed(e instanceof Error ? e.message : "Could not create the design");
       setBusy(false);
     }
   };
@@ -52,9 +55,11 @@ export function DesignStudioHome() {
     setBusy(true);
     try {
       const { project } = await api.duplicateProject(t.id, { kind: "design", name: t.name });
+      signals.designCreated(project.id);
       navigate(`/studio/design/${project.id}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not start from this template");
+      signals.designCreateFailed(e instanceof Error ? e.message : "Could not start from this template");
       setBusy(false);
     }
   };

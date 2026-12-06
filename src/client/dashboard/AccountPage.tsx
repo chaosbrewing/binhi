@@ -5,6 +5,7 @@ import type { AuthMethods, SocialProvider } from "../../core/auth.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { OAuthCallbackNotice } from "../auth/OAuthCallbackNotice.js";
 import { Logo } from "../components/Logo.js";
+import { HelpMenu } from "../onboarding/HelpMenu.js";
 import { clearPrefs } from "../templates/prefs.js";
 import "../auth/social-auth.css";
 
@@ -112,7 +113,10 @@ export function AccountPage() {
     <div className="shell">
       <header className="shell-header">
         <Link to="/" className="plain-link"><Logo /></Link>
-        <Link to="/" className="btn btn-ghost">Back to Today</Link>
+        <span className="row gap">
+          <HelpMenu />
+          <Link to="/" className="btn btn-ghost">Back to Today</Link>
+        </span>
       </header>
       <main className="shell-main narrow">
         <OAuthCallbackNotice />
