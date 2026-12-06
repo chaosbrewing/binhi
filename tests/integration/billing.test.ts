@@ -872,3 +872,191 @@ describe("the webhook", () => {
     }
   });
 });
+
+/* ============================================================ account deletion */
+
+const PASSWORD = "correct horse battery";
+
+describe("deleting an account that has a subscription", () => {
+  let app: BinhiApp;
+  let provider: FakeProvider;
+  let snapshots: { deletedAt: Date | null; sites: number }[];
+  const logs = logCapture();
+  const states = new Map<string, { deletedAt: Date | null; sites: number }>();
+
+  /** Records what the account looked like at the moment of the cancel call, to show it came first. */
+  class WatchingProvider extends FakeProvider {
+    override async cancelSubscription(id: string): Promise<void> {
+      const [row] = await app.sql`select u.deleted_at, (select count(*)::int from binhi_sites s where s.owner_id = u.id and s.deleted_at is null) as sites from binhi_users u where u.id = (select user_id from binhi_subscriptions where provider_subscription_id = ${id})`;
+      snapshots.push({ deletedAt: row!.deleted_at, sites: row!.sites });
+      return super.cancelSubscription(id);
+    }
+  }
+
+  beforeAll(async () => {
+    snapshots = [];
+    provider = new WatchingProvider();
+    app = await testApp({ ...billingOn }, { billingProvider: provider, logStream: logs.stream });
+    b = app; // the helpers at the top of this file read the app through b
+  });
+  afterAll(async () => app.close());
+  beforeEach(async () => {
+    snapshots.length = 0;
+    provider.cancellations.length = 0;
+    states.clear();
+  });
+
+  async function accountWithSubscription(opts: { status?: "active" | "past_due" | "canceled"; subscriptionId?: string | null } = {}) {
+    const email = `${newId("usr")}@example.com`;
+    const res = await app.app.inject({ method: "POST", url: "/api/auth/signup", headers: { "x-binhi-request": "editor" }, payload: { email, password: PASSWORD, displayName: "Del" } });
+    expect(res.statusCode).toBe(200);
+    const id = res.json().user.id as string;
+    const cookie = `${res.cookies[0]!.name}=${res.cookies[0]!.value}`;
+    const s: Session = { cookie, user: { id, email, displayName: "Del" } };
+    await api(app.app, s).post("/api/sites", { name: "Keep me", templateId: "blank" });
+    if (opts.status) {
+      const sub = opts.subscriptionId === undefined ? `sub_${id}` : opts.subscriptionId;
+      await app.sql`insert into binhi_subscriptions (id, user_id, plan, status, provider, provider_customer_id, provider_subscription_id, last_event_at) values (${newId("sub")}, ${id}, 'plus', ${opts.status}, 'fake', ${`cus_${id}`}, ${sub}, now())`;
+    }
+    return s;
+  }
+  const remove = (s: Session, password: string | undefined = PASSWORD) => api(app.app, s).del("/api/auth/account", password ? { password } : undefined);
+  const userRow = async (id: string) => (await app.db.select().from(users).where(eq(users.id, id)))[0]!;
+
+  it("cancels the subscription at the provider first, before anything of the account is changed, and then deletes the account", async () => {
+    const s = await accountWithSubscription({ status: "active" });
+    const res = await remove(s);
+    expect(res.statusCode).toBe(200);
+    expect(provider.cancellations).toEqual([`sub_${s.user.id}`]);
+    // At the moment of the cancel call the account was whole: not deleted, its website still there.
+    expect(snapshots).toEqual([{ deletedAt: null, sites: 1 }]);
+    expect((await userRow(s.user.id)).deletedAt).toBeInstanceOf(Date);
+  });
+
+  it("keeps the subscription row, exactly as it was, so the billing record survives the deletion", async () => {
+    const s = await accountWithSubscription({ status: "past_due" });
+    const before = await rowFor(s.user.id);
+    expect((await remove(s)).statusCode).toBe(200);
+    expect(await rowFor(s.user.id)).toEqual(before);
+    // The account itself is only marked deleted, so a later purge can find the row through the account.
+    const found = await app.sql`select s.id from binhi_subscriptions s join binhi_users u on u.id = s.user_id where u.deleted_at is not null and s.user_id = ${s.user.id}`;
+    expect(found).toHaveLength(1);
+  });
+
+  it("stops with a plain message when the provider cannot cancel, and leaves the account exactly as it was", async () => {
+    const broken = await testApp({ ...billingOn }, { billingProvider: new BrokenProvider(), truncate: false, logStream: logs.stream });
+    try {
+      const email = `${newId("usr")}@example.com`;
+      const made = await broken.app.inject({ method: "POST", url: "/api/auth/signup", headers: { "x-binhi-request": "editor" }, payload: { email, password: PASSWORD, displayName: "Del" } });
+      const id = made.json().user.id as string;
+      const s: Session = { cookie: `${made.cookies[0]!.name}=${made.cookies[0]!.value}`, user: { id, email, displayName: "Del" } };
+      await api(broken.app, s).post("/api/sites", { name: "Keep me", templateId: "blank" });
+      await broken.sql`insert into binhi_subscriptions (id, user_id, plan, status, provider, provider_customer_id, provider_subscription_id, last_event_at) values (${newId("sub")}, ${id}, 'pro', 'active', 'fake', 'cus_x', 'sub_x', now())`;
+      const userBefore = (await broken.db.select().from(users).where(eq(users.id, id)))[0]!;
+      const subBefore = (await broken.db.select().from(subscriptions).where(eq(subscriptions.userId, id)))[0]!;
+
+      const res = await api(broken.app, s).del("/api/auth/account", { password: PASSWORD });
+      expect(res.statusCode).toBe(502);
+      expect(res.json().error.code).toBe("BILLING_CANCEL_FAILED");
+      expect(res.json().error.message).toMatch(/not been deleted/i);
+      expect(res.json().error.message).toMatch(/try again/i);
+      expect(res.body).not.toContain(MARKER);
+
+      // Untouched: the account row, the session, the website, the subscription row; the person is still signed in.
+      expect((await broken.db.select().from(users).where(eq(users.id, id)))[0]).toEqual(userBefore);
+      expect((await broken.db.select().from(subscriptions).where(eq(subscriptions.userId, id)))[0]).toEqual(subBefore);
+      expect((await api(broken.app, s).get("/api/sites")).json().sites).toHaveLength(1);
+      expect((await api(broken.app, s).get("/api/auth/me")).json().user.id).toBe(id);
+      expect((await api(broken.app, null).post("/api/auth/login", { email, password: PASSWORD })).statusCode).toBe(200);
+    } finally {
+      await broken.close();
+    }
+    expect(logs.text()).not.toContain(MARKER);
+  });
+
+  it("lets the person try again once the provider works, and then deletes", async () => {
+    let failing = true;
+    const flaky = new (class extends FakeProvider {
+      override async cancelSubscription(id: string): Promise<void> {
+        if (failing) throw new Error("down");
+        return super.cancelSubscription(id);
+      }
+    })();
+    const again = await testApp({ ...billingOn }, { billingProvider: flaky, truncate: false });
+    try {
+      const email = `${newId("usr")}@example.com`;
+      const made = await again.app.inject({ method: "POST", url: "/api/auth/signup", headers: { "x-binhi-request": "editor" }, payload: { email, password: PASSWORD, displayName: "Del" } });
+      const id = made.json().user.id as string;
+      const s: Session = { cookie: `${made.cookies[0]!.name}=${made.cookies[0]!.value}`, user: { id, email, displayName: "Del" } };
+      await again.sql`insert into binhi_subscriptions (id, user_id, plan, status, provider_subscription_id, last_event_at) values (${newId("sub")}, ${id}, 'plus', 'active', 'sub_y', now())`;
+      expect((await api(again.app, s).del("/api/auth/account", { password: PASSWORD })).statusCode).toBe(502);
+      failing = false;
+      expect((await api(again.app, s).del("/api/auth/account", { password: PASSWORD })).statusCode).toBe(200);
+      expect(flaky.cancellations).toEqual(["sub_y"]);
+    } finally {
+      await again.close();
+    }
+  });
+
+  it("does not call the provider before the password is checked", async () => {
+    const s = await accountWithSubscription({ status: "active" });
+    const res = await remove(s, "not the right password");
+    expect(res.statusCode).toBe(401);
+    expect(provider.cancellations).toHaveLength(0);
+    expect((await userRow(s.user.id)).deletedAt).toBeNull();
+  });
+
+  it("does not call the provider when the account has no subscription row, and deletes", async () => {
+    const s = await accountWithSubscription();
+    expect((await remove(s)).statusCode).toBe(200);
+    expect(provider.cancellations).toHaveLength(0);
+  });
+
+  it("does not call the provider when the row has no provider subscription id, and deletes", async () => {
+    const s = await accountWithSubscription({ status: "active", subscriptionId: null });
+    expect((await remove(s)).statusCode).toBe(200);
+    expect(provider.cancellations).toHaveLength(0);
+  });
+
+  it("does not call the provider for a subscription that is already canceled, and deletes (there is nothing left to cancel)", async () => {
+    const s = await accountWithSubscription({ status: "canceled" });
+    expect((await remove(s)).statusCode).toBe(200);
+    expect(provider.cancellations).toHaveLength(0);
+  });
+
+  it("does not call anything when no provider is configured, and deletes", async () => {
+    const none = await testApp({}, { truncate: false });
+    try {
+      const email = `${newId("usr")}@example.com`;
+      const made = await none.app.inject({ method: "POST", url: "/api/auth/signup", headers: { "x-binhi-request": "editor" }, payload: { email, password: PASSWORD, displayName: "Del" } });
+      const id = made.json().user.id as string;
+      const s: Session = { cookie: `${made.cookies[0]!.name}=${made.cookies[0]!.value}`, user: { id, email, displayName: "Del" } };
+      await none.sql`insert into binhi_subscriptions (id, user_id, plan, status, provider_subscription_id, last_event_at) values (${newId("sub")}, ${id}, 'plus', 'active', 'sub_z', now())`;
+      expect((await api(none.app, s).del("/api/auth/account", { password: PASSWORD })).statusCode).toBe(200);
+    } finally {
+      await none.close();
+    }
+  });
+
+  it("still cancels when billing has since been switched off but the provider is configured (nobody keeps being billed)", async () => {
+    const quiet = new FakeProvider();
+    const off = await testApp({ BINHI_BILLING_PROVIDER: "fake" }, { billingProvider: quiet, truncate: false });
+    try {
+      const email = `${newId("usr")}@example.com`;
+      const made = await off.app.inject({ method: "POST", url: "/api/auth/signup", headers: { "x-binhi-request": "editor" }, payload: { email, password: PASSWORD, displayName: "Del" } });
+      const id = made.json().user.id as string;
+      const s: Session = { cookie: `${made.cookies[0]!.name}=${made.cookies[0]!.value}`, user: { id, email, displayName: "Del" } };
+      await off.sql`insert into binhi_subscriptions (id, user_id, plan, status, provider_subscription_id, last_event_at) values (${newId("sub")}, ${id}, 'plus', 'active', 'sub_off', now())`;
+      expect((await api(off.app, s).del("/api/auth/account", { password: PASSWORD })).statusCode).toBe(200);
+      expect(quiet.cancellations).toEqual(["sub_off"]);
+    } finally {
+      await off.close();
+    }
+  });
+
+  it("keeps the email and the provider's words out of the log", async () => {
+    const s = await accountWithSubscription({ status: "active" });
+    await remove(s);
+    expect(logs.text()).not.toContain(s.user.email);
+  });
+});

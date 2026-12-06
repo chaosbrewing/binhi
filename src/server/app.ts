@@ -233,6 +233,16 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
     if (body.password) {
       if (!rows[0].passwordEnabled || !(await verifyPassword(body.password, rows[0].passwordHash))) throw unauthorized("That password is not correct");
     } else await social.consumeGrant(user.id, req.authSessionId!, req.cookies[GRANT_COOKIE]);
+    // A subscription is cancelled at the provider before anything else is touched, so the person is never left billed for an
+    // account that is gone. If that fails, nothing below has run: the account, its content and its sign-ins are as they were.
+    // Only after the password or fresh sign-in was checked, so a stolen session alone cannot cancel anyone's subscription.
+    // The subscription row is kept either way (billing records are kept; a later purge finds it through the deleted account).
+    try {
+      await billingSvc.cancelForDeletion(user.id);
+    } catch {
+      app.log.warn("account deletion stopped: the payment provider could not cancel the subscription");
+      throw new HttpError(502, "BILLING_CANCEL_FAILED", "We could not cancel your subscription with our payment provider, so your account has not been deleted and nothing was changed. Try again in a few minutes.");
+    }
     await social.revokeForDeletion(user.id);
     const owned = await siteSvc.list(user.id);
     for (const s of owned) {
