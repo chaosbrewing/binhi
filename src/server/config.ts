@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { loadOAuthConfig, type OAuthConfig } from "./auth/oidc.js";
-import { resolveEndpoint } from "./ai/openai.js";
+import { endpointProblem, resolveEndpoint } from "./ai/openai.js";
 import { LEGAL_APPROVED_VERSION } from "./legal-approved.js";
 
 /** A clear yes or no; anything else is a configuration error, so a typo cannot leave a switch in the wrong state. */
@@ -115,6 +115,17 @@ export function legalPublicationProblems(i: { published: boolean; termsVersion: 
   return problems;
 }
 
+/**
+ * Why AI may not be on with these settings; null when it may. Spec section 9: AI is refused until the terms are
+ * accepted, and the terms gate exists only while the legal pages are published. So in production (NODE_ENV, or a
+ * Replit deployment, which resolveHostDefaults turns into production) AI on is refused while BINHI_LEGAL_PUBLISHED
+ * is not true. Outside production nothing changes, so tests and local development can run AI against a fake.
+ */
+export function aiInProductionProblem(i: { production: boolean; aiEnabled: boolean; legalPublished: boolean }): string | null {
+  if (!i.production || !i.aiEnabled || i.legalPublished) return null;
+  return "is refused in production until BINHI_LEGAL_PUBLISHED is true (AI may be used only after the terms are published and accepted)";
+}
+
 const Env = z.object({
   BINHI_DATABASE_URL: z.string().min(1, "BINHI_DATABASE_URL (or DATABASE_URL) is required"),
   BINHI_SESSION_SECRET: z.string().min(16, "BINHI_SESSION_SECRET must be at least 16 characters"),
@@ -161,6 +172,8 @@ const Env = z.object({
   BINHI_AI_ENABLED: strictFlag,
   /** Read from the environment only. Never logged or returned; issues about it never quote it. */
   BINHI_OPENAI_API_KEY: z.string().optional(),
+  /** A loopback test fake, outside production only. Anything else is refused at startup; issues never quote it. */
+  BINHI_AI_ENDPOINT: z.string().optional(),
   /** Drafts per UTC day shared by every Free and grandfathered account. */
   BINHI_AI_FREE_DAILY: dailyCap(100),
   /** Drafts per UTC day shared by every Plus and Pro account. */
@@ -186,6 +199,10 @@ const Env = z.object({
   if (e.BINHI_AI_ENABLED && (e.BINHI_OPENAI_API_KEY ?? "").trim().length < 20) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_OPENAI_API_KEY"], message: "is required when BINHI_AI_ENABLED is true (at least 20 characters)" });
   }
+  const endpoint = endpointProblem(e.BINHI_AI_ENDPOINT, e.NODE_ENV === "production");
+  if (endpoint) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_AI_ENDPOINT"], message: endpoint });
+  const aiProblem = aiInProductionProblem({ production: e.NODE_ENV === "production", aiEnabled: e.BINHI_AI_ENABLED, legalPublished: e.BINHI_LEGAL_PUBLISHED });
+  if (aiProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_AI_ENABLED"], message: aiProblem });
   if (e.BINHI_PLANS_ENFORCED && !e.BINHI_PLANS_CUTOFF) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_PLANS_CUTOFF"], message: "is required when BINHI_PLANS_ENFORCED is true (accounts created before it keep their current limits)" });
   }

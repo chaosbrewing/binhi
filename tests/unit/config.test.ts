@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { legalPublicationProblems, loadConfig, resolveHostDefaults } from "../../src/server/config.js";
+import { aiInProductionProblem, legalPublicationProblems, loadConfig, resolveHostDefaults } from "../../src/server/config.js";
 import { LEGAL_APPROVED_VERSION } from "../../src/server/legal-approved.js";
 
 describe("Replit host defaults", () => {
@@ -185,11 +185,83 @@ describe("AI drafting settings (Task 5)", () => {
     expect(loadConfig({ ...base, BINHI_AI_FREE_DAILY: "" }).aiFreeDaily).toBe(100);
   });
 
-  it("honours BINHI_AI_ENDPOINT only outside production and only for a loopback http address", () => {
-    expect(loadConfig({ ...base, BINHI_AI_ENDPOINT: "http://127.0.0.1:5999/v1/responses" }).aiEndpoint).toBe("http://127.0.0.1:5999/v1/responses");
-    expect(loadConfig({ ...base, BINHI_AI_ENDPOINT: "http://evil.example/v1/responses" }).aiEndpoint).toBe("https://api.openai.com/v1/responses");
-    const production = loadConfig({ ...base, NODE_ENV: "production", BINHI_AI_ENDPOINT: "http://127.0.0.1:5999/v1/responses" });
-    expect(production.aiEndpoint).toBe("https://api.openai.com/v1/responses");
+  it("honours BINHI_AI_ENDPOINT outside production for a loopback http address, and an empty value means OpenAI", () => {
+    for (const url of ["http://127.0.0.1:5999/v1/responses", "http://localhost:5999/v1/responses", "http://[::1]:5999/v1/responses"]) {
+      expect(loadConfig({ ...base, BINHI_AI_ENDPOINT: url }).aiEndpoint, url).toBe(url);
+    }
+    for (const empty of ["", "   "]) expect(loadConfig({ ...base, BINHI_AI_ENDPOINT: empty }).aiEndpoint).toBe("https://api.openai.com/v1/responses");
+  });
+
+  // Final review minor: a refused address used to fall back silently to api.openai.com, so a typo in a test setup
+  // could send drafts to the real service. It is now a startup refusal with a plain message that never quotes it.
+  it.each(["http://evil.example/v1/responses", "https://127.0.0.1:5000/v1/responses", "http://127.0.0.1.evil.example/", "http://user:pw-MARKER@127.0.0.1:5000/", "http://10.0.0.5/v1/responses", "file:///c:/x", "not a url MARKER"])(
+    "refuses to start with BINHI_AI_ENDPOINT=%s outside production instead of falling back to OpenAI, without quoting it",
+    (url) => {
+      let message = "";
+      try {
+        loadConfig({ ...base, BINHI_AI_ENDPOINT: url });
+      } catch (e) {
+        message = String((e as Error).message);
+      }
+      expect(message).toMatch(/BINHI configuration error.*BINHI_AI_ENDPOINT/);
+      expect(message).toMatch(/loopback|this machine/);
+      expect(message).not.toContain("MARKER");
+      expect(message).not.toContain("evil");
+    },
+  );
+
+  it("refuses any BINHI_AI_ENDPOINT in production, however production is detected", () => {
+    const url = "http://127.0.0.1:5999/v1/responses";
+    expect(() => loadConfig({ ...base, NODE_ENV: "production", BINHI_AI_ENDPOINT: url })).toThrow(/BINHI configuration error.*BINHI_AI_ENDPOINT.*production/);
+    expect(() => loadConfig({ ...base, NODE_ENV: "development", REPLIT_DEPLOYMENT: "1", BINHI_AI_ENDPOINT: url })).toThrow(/BINHI_AI_ENDPOINT.*production/);
+    expect(loadConfig({ ...base, NODE_ENV: "production", BINHI_AI_ENDPOINT: "" }).aiEndpoint).toBe("https://api.openai.com/v1/responses");
+  });
+
+  // Final review finding 3: spec section 9 says AI is refused until the terms are accepted, and the terms gate only
+  // exists while the legal pages are published. So production refuses AI on while legal is not published, in the
+  // same way and with the same production test (REPLIT_DEPLOYMENT included) as the fake billing provider.
+  describe("AI in production needs the legal pages published (final review finding 3)", () => {
+    const aiOn = { BINHI_AI_ENABLED: "true", BINHI_OPENAI_API_KEY: KEY };
+    const addresses = { BINHI_REPORT_ADDRESS: "reports@binhi.test", BINHI_COMPLAINTS_ADDRESS: "complaints@binhi.test" };
+
+    it("refuses AI on in production while BINHI_LEGAL_PUBLISHED is false or unset, however production is detected", () => {
+      for (const legal of [{}, { BINHI_LEGAL_PUBLISHED: "false" }, { BINHI_LEGAL_PUBLISHED: "" }]) {
+        expect(() => loadConfig({ ...base, ...aiOn, ...legal, NODE_ENV: "production" })).toThrow(/BINHI configuration error.*BINHI_AI_ENABLED.*BINHI_LEGAL_PUBLISHED/);
+      }
+      expect(() => loadConfig({ ...base, ...aiOn, NODE_ENV: "development", REPLIT_DEPLOYMENT: "1" })).toThrow(/BINHI_AI_ENABLED.*BINHI_LEGAL_PUBLISHED/);
+      let message = "";
+      try {
+        loadConfig({ ...base, ...aiOn, NODE_ENV: "production" });
+      } catch (e) {
+        message = String((e as Error).message);
+      }
+      expect(message).not.toContain(KEY);
+    });
+
+    it("does not refuse AI in production once BINHI_LEGAL_PUBLISHED is true (only the legal approval rule then decides)", () => {
+      expect(aiInProductionProblem({ production: true, aiEnabled: true, legalPublished: true })).toBeNull();
+      // Through loadConfig the only refusal left is the legal approval check (LEGAL_APPROVED_VERSION is null), not AI.
+      let message = "";
+      try {
+        loadConfig({ ...base, ...aiOn, ...addresses, BINHI_LEGAL_PUBLISHED: "true", NODE_ENV: "production" });
+      } catch (e) {
+        message = String((e as Error).message);
+      }
+      expect(message).toMatch(/BINHI_LEGAL_PUBLISHED: the legal text/);
+      expect(message).not.toMatch(/BINHI_AI_ENABLED/);
+    });
+
+    it("leaves production with AI off unchanged, and changes nothing outside production", () => {
+      expect(loadConfig({ ...base, NODE_ENV: "production" }).aiEnabled).toBe(false);
+      for (const env of ["test", "development"]) {
+        const config = loadConfig({ ...base, ...aiOn, NODE_ENV: env });
+        expect(config.aiEnabled, env).toBe(true);
+        expect(config.legalPublished, env).toBe(false);
+      }
+      expect(aiInProductionProblem({ production: false, aiEnabled: true, legalPublished: false })).toBeNull();
+      expect(aiInProductionProblem({ production: true, aiEnabled: false, legalPublished: false })).toBeNull();
+      expect(aiInProductionProblem({ production: true, aiEnabled: true, legalPublished: false })).toMatch(/BINHI_LEGAL_PUBLISHED/);
+    });
   });
 });
 

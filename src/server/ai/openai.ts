@@ -30,9 +30,27 @@ const WRITE =
 
 const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
 
+/**
+ * Why BINHI_AI_ENDPOINT may not be used, or null when it may (unset or blank means OpenAI). Startup refuses any
+ * other value instead of quietly sending drafts to OpenAI, so a mistyped test address cannot reach the real
+ * service. The message never quotes the value, which could hold a user name or password.
+ */
+export function endpointProblem(value: string | undefined, isProduction: boolean): string | null {
+  const wanted = (value ?? "").trim();
+  if (!wanted) return null;
+  if (isProduction) return "is for local tests only and is refused in production (leave it unset; drafts then go to OpenAI)";
+  try {
+    const url = new URL(wanted);
+    if (url.protocol === "http:" && LOOPBACK.includes(url.hostname) && !url.username && !url.password) return null;
+  } catch {
+    // fall through to the refusal
+  }
+  return "must be a plain http address on this machine (loopback: 127.0.0.1, localhost or [::1]) with no user name or password, or be left unset";
+}
+
 /** BINHI_AI_ENDPOINT is honoured only outside production, and only as a plain http address on this machine (a test fake). */
 export function resolveEndpoint(env: NodeJS.ProcessEnv, isProduction: boolean): string {
-  const wanted = env.BINHI_AI_ENDPOINT;
+  const wanted = (env.BINHI_AI_ENDPOINT ?? "").trim();
   if (isProduction || !wanted) return OPENAI_URL;
   try {
     const url = new URL(wanted);
