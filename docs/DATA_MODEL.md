@@ -22,6 +22,7 @@ tracked in `drizzle.binhi_migrations`. Ownership is explicit on every reachable 
 | `binhi_asset_usages` | Which projects reference which library files (Phase 1) | `(asset_id, project_id)` unique; recomputed on every project save |
 | `binhi_template_favorites` | A person's favorite shared templates (Template Library) | `(user_id, template_id)` unique, `user_id` cascades; removed explicitly on account deletion because accounts are anonymised, not dropped |
 | `binhi_brand_kits` | Colours, fonts, logo and tagline per account (Phase 1) | `owner_id`, `document` (jsonb), `deleted_at` |
+| `binhi_subscriptions` | One row per account that has or had a paid plan (migration 0005; nothing writes it yet). No card data | `user_id` unique and cascades, `plan` (plus / pro), `status` (active / past_due / canceled), `past_due_since`, `last_event_at`, `current_period_end`, `cancel_at_period_end`, provider ids (nullable) |
 
 ## The canonical document (`binhi_sites.document`)
 

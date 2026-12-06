@@ -318,3 +318,31 @@ export const authGrants = pgTable("binhi_auth_grants", {
   sessionId: text("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 }, t => ({ expiry: index("binhi_auth_grants_expiry_idx").on(t.expiresAt) }));
+
+/**
+ * One row per account that has (or had) a paid plan. Written only by the billing code
+ * that handles verified provider events (a later change); this table holds no card data.
+ * An account with no row is on legacy or free by its age (see src/core/plans.ts).
+ */
+export const subscriptions = pgTable(
+  "binhi_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** "plus" or "pro". Checked in code, not by the database, so a plan can be added without a migration. */
+    plan: text("plan").notNull(),
+    /** "active", "past_due" or "canceled". */
+    status: text("status").notNull(),
+    provider: text("provider"),
+    providerCustomerId: text("provider_customer_id"),
+    providerSubscriptionId: text("provider_subscription_id"),
+    currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+    cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+    /** Set when the status first becomes past due, kept on repeated failures, cleared on payment. */
+    pastDueSince: timestamp("past_due_since", { withTimezone: true }),
+    /** Time of the newest provider event applied, so older events that arrive late are ignored. */
+    lastEventAt: timestamp("last_event_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ userIdx: uniqueIndex("binhi_subscriptions_user_idx").on(t.userId) }),
+);
