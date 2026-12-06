@@ -62,6 +62,31 @@ Branch `web/parity-ai-subs-001`, worktree `C:\Users\hello\binhi-web-parity`. Loc
 | 2 | `2f8d9a1` on desktop `8e48c28` | `test:unit` | 435 of 435, 34 files (equals the baseline) |
 | 2 | `2f8d9a1` on desktop `8e48c28` | `test:desktop:db` with the two accommodations (`desktop-check.sh`) | 214 of 214, 19 files (equals the baseline; about 5 minutes this time) |
 | 2 | `2f8d9a1` on desktop `8e48c28` | `test:desktop`, `test:desktop:phase3`, `test:desktop:a11y` | 29 PASS and 0 FAIL; 12 of 12; 24 page scans, 0 findings (all equal the baseline). Scratch worktree reset with the guarded snippet, clean at `8e48c28` |
+| 3 | pre-commit | `npm run test:e2e:studio`, `test:e2e:templates`, `test:e2e:home-responsive` on the working tree before the helper and the locator fix | **all three failed**, as the tutorial now exists: the Welcome dialog covered the menu button in `studio.ts` and `homepage-responsive.ts` (`.onb-dialog-layer intercepts pointer events`), and `templates.ts:481` found two "Save" buttons (the toolbar Save came with Task 2 and the templates suite was not in Task 2's list, so this was already broken at `6c84a0c`). Fixed in test tooling only (see Task 3 notes) |
+| 3 | `94a623b` | `npm run typecheck`, `npm run build` | exit 0, exit 0 |
+| 3 | `94a623b` | `npm run test:unit` | 333 of 333, 30 files |
+| 3 | `94a623b` | `npm test`, PostgreSQL 14.25 | 430 of 430, 37 files (339 before; +84 ported onboarding tests, +2 wording tests, +5 web tests) |
+| 3 | `94a623b` | `npx vitest run` on the four ported onboarding test files before any edit | 84 of 84 |
+| 3 | `94a623b` | `npm run test:e2e:onboarding` | exit 0: 6 behaviours, 5 axe scans, 0 findings (automation only, not a WCAG claim). An earlier run of the same script found `color-contrast` on the step card because it scanned while the card was still fading in; the script now waits for running animations to finish |
+| 3 | `94a623b` | `npm run test:e2e:studio` | exit 0, 22 checks |
+| 3 | `94a623b` | `npm run test:e2e:templates` | exit 0 on one run, and one other run on the same client code failed (see below); (every template journey, axe check; the run rewrote `docs/TEMPLATE_INVENTORY.json`'s `generatedAgainstCommit`, reverted, not committed) |
+| 3 | `af7490b` | `npm run test:e2e:templates` rerun on the final code commit | exit 0, 77 checks, 62 templates, 4m48s. This does not explain the earlier failure: on the tree of `94a623b` one run failed with `TimeoutError` at `e2e/templates.ts:257` waiting for `.design-save[data-state="saved"]` during the text-edit step of the template design journey; no `/ops` body or page state was captured, so the cause is unknown (not called flaky or caused) |
+| 3 | `94a623b` | `npm run test:e2e:auth` with `OPENSSL_CONF=` empty for that command only | exit 0 |
+| 3 | `94a623b` | `npm run test:e2e`, 4 unmodified runs | **3 passed, 1 failed** (run 2): the Task 1 and 2 symptom, `TimeoutError` waiting for `#c-text` at `e2e/run.ts:142`; no `/ops` body was captured (the unmodified script does not capture) |
+| 3 | `af7490b` | `npm run test:e2e:home-responsive` with the built app on 4321 | exit 0 (`af7490b` differs from `94a623b` only in `e2e/homepage-responsive.ts`, +2 lines; the rows above stay valid for it) |
+| 3 | `af7490b` | `npm run test:e2e`, 3 unmodified runs | 3 of 3 passed |
+| 3 | `af7490b` | `npm run test:e2e` with an untracked diagnostic copy of `e2e/run.ts` (captures every `/ops` response, console, page errors, page state on the failure path), 12 runs | 12 of 12 passed, so no failure was captured. Copy deleted from `e2e/`; kept as `.txt` in the ignored evidence folder |
+| 3 | tally | keyboard-and-site journey, Task 3 | 19 runs, 1 failed (`94a623b`). Across Tasks 1 to 3 on code that differs from the base `9f598ae`: 75 runs, 6 failed. Base: 23 of 23. Not called flaky or caused; the failures are not explained |
+| 3 | `af7490b` (full 7-step walk, throwaway script, not committed) | a new account does all seven steps through the interface, then axe on the step 7 card and the completion dialog | status `COMPLETED`, verified 1 to 7, a PNG downloaded; 0 axe findings on both surfaces |
+| 3 | `af7490b` on desktop `8e48c28` | `git apply --3way` of the desktop-valid part (10 files under `src/client/onboarding` and the two onboarding unit tests; generated with `git diff desktop/ai-draft-001 af7490b -- <those paths>`) | applied, no conflict |
+| 3 | `af7490b` on desktop `8e48c28` | `typecheck`, `desktop:typecheck`, `desktop:build`, `desktop:stage` | exit 0 for all four |
+| 3 | `af7490b` on desktop `8e48c28` | `test:unit` | 442 of 442, 35 files (435 baseline plus 7 new tests) |
+| 3 | `af7490b` on desktop `8e48c28` | `test:desktop:db` with the two accommodations | 214 of 214, 19 files (equals the baseline; 4 minutes) |
+| 3 | `af7490b` on desktop `8e48c28` | `test:desktop`, `test:desktop:phase3` | 29 PASS and 0 FAIL; 12 of 12 (equal the baseline) |
+| 3 | `af7490b` on desktop `8e48c28` | `test:desktop:onboarding` (desktop tutorial acceptance suite, not in `desktop-check.sh`) | 22 of 22, 25 axe scans with 0 violations, 0 external requests |
+| 3 | `af7490b` on desktop `8e48c28` | `test:desktop:a11y`, 5 runs with the patch | **2 passed, 3 failed**: one `color-contrast` (serious) finding each time, in dark theme, on a different page each time (projects, brand-kits, brand-kits). The element in the one run I opened is the active sidebar link with background `#3a5748`, probably caught mid-transition (not proven) |
+| 3 | desktop `8e48c28`, no patch (patch discarded, client rebuilt) | `test:desktop:a11y`, 5 runs | **1 passed, 4 failed** with the same rule, dark theme (projects; design-studio; home; home and projects, two findings in that run). So this failure is present without the patch on this PC today; the baselines at Tasks 0 and 2 each passed once. Cause not investigated |
+| 3 | desktop `8e48c28` | scratch worktree after the check | reset with the guarded snippet inside the run script, clean at `8e48c28`, built without the patch |
 
 ## Fix round 1: what the one captured failure shows
 
@@ -162,3 +187,12 @@ The first clean baseline did not pass the database suite as the brief's plain co
 - `Logo.tsx` was taken unchanged as the brief says; its comment points to `build/brand/` and `scripts/brand/make-brand-assets.py`, which do not exist on this branch.
 - `e2e/studio.ts`: the design now gets its name from the new Design name field before the size is chosen, so a named design opening with its name is checked on the main flow (the later project-count assertion is unchanged). For the Ctrl+S step, the page-side `setTimeout` calls with delays of 500 to 3000 ms are replaced by a no-op while the step runs, so autosave cannot produce the "saved" state; the mutation check above shows the step fails when the shortcut is removed.
 - Rows marked `2f8d9a1` ran on that commit. The commit that adds these rows changes only `docs/WEB_BUILD_LOG.md`.
+
+## Task 3 notes
+
+- Ported from desktop `4334cc6`: the 13 files of `src/client/onboarding/` and four unit tests. `steps.ts` and `state.ts` are unchanged from the desktop. Added for the web: `platform.ts` (desktop-or-web test, same expression as the desktop's `isDesktopApp`, because `LocalProfileGate` does not exist on the web), `routes.ts` (`isStudioRoute`), `StudioOnboarding.tsx` (the web mount), `strings.ts` now builds its wording with `copy(desktop)`.
+- Mount: `main.tsx` renders `<StudioOnboarding />` after `<App />`. It mounts the engine only for a signed-in person on a studio route (Today, Projects, Recent, Assets, Templates, Brand Kits, Settings, `/studio/*`). Signed out, on the sign-in and sign-up screens and in the Website Builder it mounts nothing. The engine is keyed by user id, and sign-out detaches the controller in a layout effect.
+- Storage was already keyed by the user id (`binhi.onboarding.v1:<id>`); the preference and the kill switch (`binhi.onboarding.disabled`) are browser-wide. Progress is per browser: another browser or device starts fresh.
+- Web step 7 says "press Download PNG" and counts the press of Download PNG after a PNG render (new `signals.exportSaved` call on that link). A browser gives no confirmation that a file was saved.
+- Test tooling: the other web suites skip the Welcome through the real "Skip for Now" button (`e2e/onboarding-helpers.ts`, as the desktop suites do); `e2e/templates.ts` scopes its Save click to the Properties panel.
+- Rows marked `94a623b` ran on that commit, `af7490b` on the next. The commit that adds these rows changes only `docs/WEB_BUILD_LOG.md`.
