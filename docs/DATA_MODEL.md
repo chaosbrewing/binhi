@@ -22,8 +22,9 @@ tracked in `drizzle.binhi_migrations`. Ownership is explicit on every reachable 
 | `binhi_asset_usages` | Which projects reference which library files (Phase 1) | `(asset_id, project_id)` unique; recomputed on every project save |
 | `binhi_template_favorites` | A person's favorite shared templates (Template Library) | `(user_id, template_id)` unique, `user_id` cascades; removed explicitly on account deletion because accounts are anonymised, not dropped |
 | `binhi_brand_kits` | Colours, fonts, logo and tagline per account (Phase 1) | `owner_id`, `document` (jsonb), `deleted_at` |
-| `binhi_subscriptions` | One row per account that has or had a paid plan (migration 0005; nothing writes it yet). No card data | `user_id` unique and cascades, `plan` (plus / pro), `status` (active / past_due / canceled), `past_due_since`, `last_event_at`, `current_period_end`, `cancel_at_period_end`, provider ids (nullable) |
+| `binhi_subscriptions` | One row per account that has or had a paid plan (migration 0005; written only by a verified billing webhook event, and only while billing is on). No card data | `user_id` unique and cascades, `plan` (plus / pro), `status` (active / past_due / canceled), `past_due_since`, `last_event_at`, `current_period_end`, `cancel_at_period_end`, provider ids (nullable) |
 | `binhi_ai_usage` | One row per AI draft (migration 0006; written only while `BINHI_AI_ENABLED` is true). Counts and ids only: never the sentence, the answers or the document | `user_id` cascades, `ai_group` (free / paid), `day` (UTC date), `created_at`, `outcome` (reserved / ok / failed / cancelled), `input_tokens`, `output_tokens`, `project_id` (nullable); indexes on (`user_id`, `day`) and (`ai_group`, `day`) |
+| `binhi_billing_events` | One row per billing event received from the provider (migration 0007), so the same event delivered twice is applied once. No account id, card data or raw body | `provider_event_id` unique, `type`, `received_at`, `processed_at` (set only when the event changed a subscription; null for an event that was stale or for an unknown or deleted account) |
 
 ## The canonical document (`binhi_sites.document`)
 

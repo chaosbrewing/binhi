@@ -373,3 +373,21 @@ export const aiUsage = pgTable(
     groupDayIdx: index("binhi_ai_usage_group_day_idx").on(t.aiGroup, t.day),
   }),
 );
+
+/**
+ * One row per billing event received from the provider (Task 6). It exists so that the same event delivered twice
+ * is applied once: the provider's event id is unique. It holds no account id, no card data and no raw body.
+ * `processed_at` is set only when the event changed a subscription; an event that was stale, or for an unknown or
+ * deleted account, is recorded as received and stays null.
+ */
+export const billingEvents = pgTable(
+  "binhi_billing_events",
+  {
+    id: text("id").primaryKey(),
+    providerEventId: text("provider_event_id").notNull(),
+    type: text("type").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (t) => ({ eventIdx: uniqueIndex("binhi_billing_events_provider_event_idx").on(t.providerEventId) }),
+);
