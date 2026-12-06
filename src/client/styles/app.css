@@ -11,8 +11,8 @@
   --panel: #ffffff;
   --panel-border: #d9e1dc;
   --text: #15201a;
-  --text-muted: #5a6b62;
-  --text-faint: #8a9a91;
+  --text-muted: #52635a; /* BINHI-RC-VERIFY-001: 5.03:1 on the canvas surface (was #5a6b62, 4.46:1) */
+  --text-faint: #5f6e66; /* BINHI-RC-VERIFY-001: 5.37:1 on white (was #8a9a91, 2.95:1) */
   --accent: #1f6f4a;
   --accent-strong: #185a3c;
   --accent-soft: #dff1e6;
@@ -23,11 +23,13 @@
   --guide: #e0397a;
   --danger: #b4232c;
   --danger-soft: #fbe3e5;
-  --warn: #9a6400;
+  --warn: #8a5a00; /* BINHI-RC-VERIFY-001: 5.5:1 on --warn-soft (was #9a6400, 4.46:1) */
   --warn-soft: #fff1cf;
   --ok: #1f6f4a;
   --ok-soft: #dff1e6;
   --focus: #2f9b67;
+  --accent-on-soft: #1f6f4a; /* text on --accent-soft (active navigation): 5.06:1 */
+  --danger-text: #ffffff; /* text on --danger buttons: 8.7:1 */
   --radius: 8px;
   --radius-lg: 14px;
   --shadow: 0 1px 2px rgba(10, 30, 20, 0.08), 0 8px 24px rgba(10, 30, 20, 0.08);
@@ -56,7 +58,7 @@
   --panel-border: #253129;
   --text: #e9f1ec;
   --text-muted: #a7b7ae;
-  --text-faint: #6f8076;
+  --text-faint: #8a9b91; /* BINHI-RC-VERIFY-001: 5.77:1 on the elevated surface (was #6f8076, 4.04:1) */
   --accent: #3fb77f;
   --accent-strong: #5cc993;
   --accent-soft: #163626;
@@ -71,6 +73,8 @@
   --ok: #4ad08d;
   --ok-soft: #163626;
   --focus: #6fe0a6;
+  --accent-on-soft: #7fd8ab; /* BINHI-RC-VERIFY-001: active navigation text; 5.7:1 on the rendered sidebar surface (the accent itself measured 3.7-4.5:1) */
+  --danger-text: #2a0a0c; /* BINHI-RC-VERIFY-001: 7.6:1 on the dark --danger (white was 2.49:1) */
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.45);
 }
 @media (prefers-color-scheme: dark) {
@@ -83,7 +87,7 @@
     --panel-border: #253129;
     --text: #e9f1ec;
     --text-muted: #a7b7ae;
-    --text-faint: #6f8076;
+    --text-faint: #8a9b91; /* BINHI-RC-VERIFY-001: see the data-theme block */
     --accent: #3fb77f;
     --accent-strong: #5cc993;
     --accent-soft: #163626;
@@ -98,6 +102,8 @@
     --ok: #4ad08d;
     --ok-soft: #163626;
     --focus: #6fe0a6;
+    --accent-on-soft: #7fd8ab; /* BINHI-RC-VERIFY-001: active navigation text; 5.7:1 on the rendered sidebar surface (the accent itself measured 3.7-4.5:1) */
+    --danger-text: #2a0a0c; /* BINHI-RC-VERIFY-001: 7.6:1 on the dark --danger (white was 2.49:1) */
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.45);
   }
 }
@@ -266,7 +272,7 @@ label {
 .btn-danger {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--danger-text);
 }
 .btn-danger-text {
   color: var(--danger);
@@ -464,6 +470,15 @@ label {
   font-weight: 800;
   letter-spacing: 0.08em;
   color: var(--text);
+}
+.logo-full {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.logo-full img {
+  max-width: 100%;
+  height: auto;
 }
 .shell {
   min-height: 100%;

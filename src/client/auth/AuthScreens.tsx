@@ -173,7 +173,7 @@ function AuthShell({ title, subtitle, children }: { title: string; subtitle: str
   return (
     <main className="auth-page">
       <div className="auth-card">
-        <Logo />
+        <Logo full />
         <h1>{title}</h1>
         <p className="muted">{subtitle}</p>
         {children}

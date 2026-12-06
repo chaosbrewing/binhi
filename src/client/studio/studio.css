@@ -10,6 +10,9 @@
     var(--bg);
 }
 .binhi-studio a { color: inherit; }
+/* BINHI-RC-VERIFY-001: button-styled links keep their button text colour (the rule above would otherwise give them the body text colour: 2.7:1 on the accent). */
+.binhi-studio a.btn-primary { color: var(--accent-text); }
+.binhi-studio a.btn-danger { color: var(--danger-text); }
 .studio-header {
   position: sticky;
   z-index: 30;
@@ -36,7 +39,7 @@
   font-size: 13px;
   transition: background .16s, color .16s, transform .16s;
 }
-.studio-nav a:hover, .studio-nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+.studio-nav a:hover, .studio-nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent-on-soft); }
 .studio-account { padding-left: 10px; border-left: 1px solid var(--panel-border); }
 .studio-user {
   max-width: 160px;
@@ -127,7 +130,7 @@
 }
 .studio-side-link[aria-current="page"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-on-soft);
   font-weight: 600;
 }
 .studio-side-icon {
@@ -494,6 +497,12 @@
 }
 .studio-home-status {
   margin: 10px 0 0;
+}
+.studio-home-status-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 .studio-home-quick-actions {
   list-style: none;

@@ -77,6 +77,8 @@ export function DesignEditor() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      // Save works from anywhere, including while typing in a field.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void editor.saveNow(); return; }
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) editor.redo(); else editor.undo(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); editor.redo(); return; }
@@ -176,13 +178,15 @@ export function DesignEditor() {
   return (
     <StudioShell>
       <main className="design-editor" aria-busy={!doc}>
+        <h1 className="visually-hidden">{project ? `${project.name} – design editor` : "Design editor"}</h1>
         <header className="design-topbar">
-          <Link to={isTemplate ? "/templates" : "/studio/design"} className="btn btn-ghost" aria-label="Back"><span aria-hidden="true">←</span> {isTemplate ? "Templates" : "Designs"}</Link>
+          <Link to={isTemplate ? "/templates" : "/studio/design"} className="btn btn-ghost"><span aria-hidden="true">←</span> {isTemplate ? "Templates" : "Designs"}</Link>
           <input className="design-name" aria-label="Design name" value={project?.name ?? ""} maxLength={80} onChange={(e) => editor.rename(e.target.value)} disabled={!project} />
           {isTemplate && <span className="badge">Template</span>}
           <span className={`save-state design-save`} data-state={saveState} role="status">
             {saveState === "saved" ? "Saved" : saveState === "saving" ? "Saving…" : saveState === "unsaved" ? "Unsaved changes" : saveState === "conflict" ? "Out of date" : "Not saved"}
           </span>
+          <button className="btn btn-sm" title="Save (Ctrl+S)" disabled={!doc || saveState === "saving" || saveState === "conflict"} onClick={() => void editor.saveNow()}>Save</button>
           <div className="design-topbar-actions">
             <button className="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!canUndo} onClick={editor.undo}><I.undo /></button>
             <button className="icon-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled={!canRedo} onClick={editor.redo}><I.redo /></button>
