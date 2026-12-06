@@ -1,18 +1,20 @@
 /**
  * The five legal texts the app can show (Task 7). They are unreviewed drafts kept as data; this file makes sure they
  * still equal the drafts in docs/legal/, and that they cannot be approved while a bracketed placeholder is left in them.
+ * The texts live on the server only (Task 7 fix 1): nothing under src/client or src/core may contain them.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { TERMS } from "../../src/client/legal/terms.js";
-import { PRIVACY } from "../../src/client/legal/privacy.js";
-import { REFUNDS } from "../../src/client/legal/refunds.js";
-import { REPORTS } from "../../src/client/legal/reports.js";
-import { COMPLAINTS } from "../../src/client/legal/complaints.js";
+import { TERMS } from "../../src/server/legal/terms.js";
+import { PRIVACY } from "../../src/server/legal/privacy.js";
+import { REFUNDS } from "../../src/server/legal/refunds.js";
+import { REPORTS } from "../../src/server/legal/reports.js";
+import { COMPLAINTS } from "../../src/server/legal/complaints.js";
 import { ADDRESS_TOKENS } from "../../src/client/legal/LegalPage.js";
 import { LEGAL_APPROVED_VERSION } from "../../src/server/legal-approved.js";
+import { draftPhrases, filesContaining } from "../legal-phrases.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const draft = (name: string) => readFileSync(path.join(root, "docs", "legal", name), "utf8").replace(/\r\n/g, "\n");
@@ -57,7 +59,8 @@ describe("approval", () => {
   it("LEGAL_APPROVED_VERSION is not set while any of the five texts still has a bracketed placeholder", () => {
     const left = ALL.flatMap((t) => placeholders(t.markdown).map((p) => `${t.slug}: ${p}`));
     if (LEGAL_APPROVED_VERSION !== null) expect(left, "approved text must have no placeholder left").toEqual([]);
-    // Today the drafts are full of placeholders, so the approved version must still be null.
+    // Today the drafts are full of placeholders, so the approved version must still be null. The commit that records the
+    // founder's approval of reviewed text must change the two assertions below deliberately, not delete them in passing.
     expect(left.length).toBeGreaterThan(0);
     expect(LEGAL_APPROVED_VERSION).toBeNull();
   });
@@ -66,5 +69,20 @@ describe("approval", () => {
     expect(placeholders("Run by [COMPANY LEGAL NAME] in [COUNTRY].")).toEqual(["[COMPANY LEGAL NAME]", "[COUNTRY]"]);
     expect(placeholders("Write to [REPORT ADDRESS] or [COMPLAINTS ADDRESS].")).toEqual([]);
     expect(placeholders("within [2] business days")).toEqual(["[2]"]);
+  });
+});
+
+describe("the drafts stay out of the client", () => {
+  it("no file under src/client or src/core contains a phrase from any draft", () => {
+    const phrases = draftPhrases(root);
+    expect(phrases.length).toBeGreaterThan(8);
+    const hits = [...filesContaining(path.join(root, "src", "client"), phrases), ...filesContaining(path.join(root, "src", "core"), phrases)]
+      .map((h) => `${path.relative(root, h.file)}: ${h.phrase}`);
+    expect(hits).toEqual([]);
+  });
+
+  it("the server copies do contain those phrases, so the check above is not empty", () => {
+    const hits = filesContaining(path.join(root, "src", "server", "legal"), draftPhrases(root));
+    expect(hits.length).toBeGreaterThanOrEqual(4);
   });
 });

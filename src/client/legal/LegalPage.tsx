@@ -1,24 +1,17 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate } from "react-router-dom";
+import { api, ApiError, type LegalDocumentText } from "../api.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { Logo } from "../components/Logo.js";
-import { TERMS } from "./terms.js";
-import { PRIVACY } from "./privacy.js";
-import { REFUNDS } from "./refunds.js";
-import { REPORTS } from "./reports.js";
-import { COMPLAINTS } from "./complaints.js";
 import { LEGAL_ORDER, type LegalSlug } from "./LegalFooter.js";
 import "./legal.css";
 
-export interface LegalText {
-  readonly slug: string;
-  readonly title: string;
-  readonly source: string;
-  readonly markdown: string;
-}
-
-/** The five texts, by address. */
-export const LEGAL_DOCS: Record<LegalSlug, LegalText> = { terms: TERMS, privacy: PRIVACY, refunds: REFUNDS, reports: REPORTS, complaints: COMPLAINTS };
+/**
+ * No legal text lives in the client (Task 7 fix 1). The page asks the server for it (GET /api/legal/:slug), which answers
+ * only while the legal pages are published; tests/unit/legal-text.test.ts and e2e/legal.ts check that no client source
+ * and no built client file contains draft text.
+ */
+export type LegalText = Pick<LegalDocumentText, "markdown">;
 export { LEGAL_ORDER, type LegalSlug };
 
 /** The two placeholders the page fills in from configuration (BINHI_REPORT_ADDRESS, BINHI_COMPLAINTS_ADDRESS). Every other bracket is shown as written. */
@@ -133,14 +126,29 @@ export function LegalDocument({ text, addresses }: { text: LegalText; addresses:
 }
 
 /**
- * /terms, /privacy, /refunds, /reports, /complaints. While the legal pages are not published (the server's `legal` answer
- * is null) these addresses behave like any unknown address in the app: the person is sent to the start page.
+ * /terms, /privacy, /refunds, /reports, /complaints. main.tsx renders this lazy page only inside LegalGate, so while the
+ * legal pages are not published neither this code nor the text is requested. The check here repeats it for safety.
  */
 export function LegalPage({ slug }: { slug: LegalSlug }) {
   const { loading, legal } = useAuth();
+  const [doc, setDoc] = useState<LegalDocumentText | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const published = !loading && !!legal;
+  const load = useCallback(async () => {
+    setError(null);
+    setDoc(null);
+    try {
+      setDoc(await api.legalText(slug));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not load this page. Try again.");
+    }
+  }, [slug]);
+  useEffect(() => {
+    if (published) void load();
+  }, [published, load]);
+
   if (loading) return <div className="page-loading" role="status">Loading…</div>;
   if (!legal) return <Navigate to="/" replace />;
-  const text = LEGAL_DOCS[slug];
   return (
     <div className="shell">
       <header className="shell-header">
@@ -148,7 +156,16 @@ export function LegalPage({ slug }: { slug: LegalSlug }) {
         <Link to="/" className="btn btn-ghost">Back to BINHI</Link>
       </header>
       <main className="shell-main narrow">
-        <LegalDocument text={text} addresses={{ reportAddress: legal.reportAddress, complaintsAddress: legal.complaintsAddress }} />
+        {error ? (
+          <div>
+            <p className="form-error" role="alert">{error}</p>
+            <button type="button" className="btn" onClick={() => void load()}>Try again</button>
+          </div>
+        ) : !doc ? (
+          <div className="page-loading" role="status">Loading…</div>
+        ) : (
+          <LegalDocument text={doc} addresses={{ reportAddress: legal.reportAddress, complaintsAddress: legal.complaintsAddress }} />
+        )}
       </main>
     </div>
   );

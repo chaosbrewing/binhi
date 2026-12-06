@@ -7,7 +7,7 @@ import { ToastProvider } from "./components/Toast.js";
 import { applyStoredTheme } from "./theme.js";
 import { StudioHome } from "./studio/StudioHome.js";
 import { StudioOnboarding } from "./onboarding/StudioOnboarding.js";
-import { LegalFooter } from "./legal/LegalFooter.js";
+import { LegalFooter, LegalGate } from "./legal/LegalFooter.js";
 import { AcceptTerms } from "./legal/AcceptTerms.js";
 import "./styles/app.css";
 import "./studio/studio.css";
@@ -51,11 +51,11 @@ function App() {
     <Routes>
       <Route path="/signin" element={<SignIn />} />
       <Route path="/signup" element={<SignUp />} />
-      <Route path="/terms" element={<DeferredRoute><LegalPage slug="terms" /></DeferredRoute>} />
-      <Route path="/privacy" element={<DeferredRoute><LegalPage slug="privacy" /></DeferredRoute>} />
-      <Route path="/refunds" element={<DeferredRoute><LegalPage slug="refunds" /></DeferredRoute>} />
-      <Route path="/reports" element={<DeferredRoute><LegalPage slug="reports" /></DeferredRoute>} />
-      <Route path="/complaints" element={<DeferredRoute><LegalPage slug="complaints" /></DeferredRoute>} />
+      <Route path="/terms" element={<LegalGate><DeferredRoute><LegalPage slug="terms" /></DeferredRoute></LegalGate>} />
+      <Route path="/privacy" element={<LegalGate><DeferredRoute><LegalPage slug="privacy" /></DeferredRoute></LegalGate>} />
+      <Route path="/refunds" element={<LegalGate><DeferredRoute><LegalPage slug="refunds" /></DeferredRoute></LegalGate>} />
+      <Route path="/reports" element={<LegalGate><DeferredRoute><LegalPage slug="reports" /></DeferredRoute></LegalGate>} />
+      <Route path="/complaints" element={<LegalGate><DeferredRoute><LegalPage slug="complaints" /></DeferredRoute></LegalGate>} />
       <Route path="/terms/accept" element={<AcceptTerms />} />
       <Route path="/" element={<RequireAuth><StudioHome /></RequireAuth>} />
       <Route path="/projects" element={<RequireAuth><DeferredRoute><ProjectsPage /></DeferredRoute></RequireAuth>} />

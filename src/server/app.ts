@@ -41,6 +41,7 @@ import { SocialAuth, GRANT_COOKIE, bindingCookie, callbackPath } from "./auth/so
 import { registerSocialRoutes } from "./auth/routes.js";
 import { TermsService } from "./account/terms.js";
 import { buildAccountExport } from "./account/export.js";
+import { LEGAL_TEXTS } from "./legal/index.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -259,6 +260,15 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
     reply.header("Cache-Control", "no-store");
     reply.header("Content-Disposition", `attachment; filename="binhi-export-${data.exportedAt.slice(0, 10)}.json"`);
     return reply.type("application/json; charset=utf-8").send(JSON.stringify(data, null, 2));
+  });
+
+  // The legal texts (Task 7 fix 1). Only while published, which startup allows only once the text is approved (or, in
+  // tests, through the test-only bypass). Otherwise every address answers 404 with no text. No sign-in needed.
+  app.get<{ Params: { slug: string } }>("/api/legal/:slug", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const text = termsSvc.published ? LEGAL_TEXTS.get(req.params.slug) : undefined;
+    if (!text) throw notFound("Page not found");
+    return { slug: text.slug, title: text.title, markdown: text.markdown };
   });
 
   app.delete("/api/auth/account", async (req, reply) => {

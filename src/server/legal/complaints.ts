@@ -1,5 +1,7 @@
 /**
  * Complaints: the unreviewed draft text from docs/legal/DRAFT-reports-and-complaints.md, the second half: the same title, notice and version lines, then section 2 (complaints). Section 3 is marked "not public" in the draft and section 4 lists what the app needs, so neither is shown, copied as data and not edited.
+ * Server only: it is sent by GET /api/legal/:slug and never bundled into the client (tests/unit/legal-text.test.ts checks
+ * that no file under src/client or src/core contains it).
  * Placeholders in square brackets are kept as they are. It is shown only while BINHI_LEGAL_PUBLISHED is true, which
  * startup allows only once LEGAL_APPROVED_VERSION (src/server/legal-approved.ts) equals BINHI_TERMS_VERSION.
  * tests/unit/legal-text.test.ts checks that this text still equals the draft.

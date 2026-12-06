@@ -127,6 +127,7 @@ export function SignUp() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [agreed, setAgreed] = useState(false);
+  const [termsError, setTermsError] = useState(false);
   const agreeRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -138,6 +139,7 @@ export function SignUp() {
     // The box exists only while the legal pages are published; the server refuses a sign-up without it then.
     if (legal && !agreed) {
       setError("Tick the box to agree to the terms before creating your account.");
+      setTermsError(true);
       agreeRef.current?.focus();
       return;
     }
@@ -175,7 +177,7 @@ export function SignUp() {
         {legal && (
           <div>
             <label className="check-line">
-              <input ref={agreeRef} type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} aria-describedby="signup-terms-links" />
+              <input ref={agreeRef} type="checkbox" checked={agreed} onChange={(e) => { setAgreed(e.target.checked); if (termsError) { setTermsError(false); setError(null); } }} aria-describedby="signup-terms-links" aria-invalid={termsError || undefined} />
               <span>I agree to the BINHI Terms of Service.</span>
             </label>
             <p id="signup-terms-links" className="muted">

@@ -16,6 +16,14 @@ import { createBrandKitDocument, createDesignDocument } from "../../src/core/cre
 import { api, createSite, testApp, TINY_PNG, type Session } from "../helpers.js";
 import { MARKER_KEY, startFakeOpenAi, type FakeOpenAi } from "../fake-openai.js";
 import { SyntheticIssuer, fixtureEnv } from "../oauth-fixture.js";
+import { TERMS } from "../../src/server/legal/terms.js";
+import { PRIVACY } from "../../src/server/legal/privacy.js";
+import { REFUNDS } from "../../src/server/legal/refunds.js";
+import { REPORTS } from "../../src/server/legal/reports.js";
+import { COMPLAINTS } from "../../src/server/legal/complaints.js";
+
+const TEXTS = [TERMS, PRIVACY, REFUNDS, REPORTS, COMPLAINTS];
+const DRAFT_NOTICE = "Not reviewed by a lawyer";
 
 const COMPLETE: PlanDisplayTable = {
   plus: { price: "TEST-PRICE-PLUS", currency: "TEST-CURRENCY", tax: "TEST-TAX-NOTE", period: "test-period" },
@@ -84,6 +92,18 @@ describe("terms with legal off (the shipped default)", () => {
     const checkout = await api(off.app, old).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
     expect(checkout.statusCode, checkout.body).toBe(200);
     expect(provider.checkouts).toHaveLength(1);
+  });
+
+  it("serves no legal text: every legal address answers 404 with no draft text, signed in or not (Task 7 fix 1)", async () => {
+    const old = await oldAccount(off);
+    for (const s of [null, old]) {
+      for (const slug of [...TEXTS.map((t) => t.slug), "nope", "../terms"]) {
+        const r = await api(off.app, s).get(`/api/legal/${slug}`);
+        expect(r.statusCode, slug).toBe(404);
+        expect(r.body).not.toContain(DRAFT_NOTICE);
+        expect(r.body).not.toContain("[COMPANY LEGAL NAME]");
+      }
+    }
   });
 
   it("refuses POST /api/account/terms with 409 and writes nothing", async () => {
@@ -234,6 +254,22 @@ describe("terms with legal on", () => {
     const ok = await api(on.app, old).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
     expect(ok.statusCode, ok.body).toBe(200);
     expect(provider.checkouts).toHaveLength(1);
+  });
+
+  it("serves each of the five texts without sign-in, not cached, and 404 for anything else (Task 7 fix 1)", async () => {
+    for (const t of TEXTS) {
+      const r = await api(on.app, null).get(`/api/legal/${t.slug}`);
+      expect(r.statusCode, t.slug).toBe(200);
+      expect(r.headers["cache-control"]).toBe("no-store");
+      expect(r.json()).toEqual({ slug: t.slug, title: t.title, markdown: t.markdown });
+    }
+    for (const slug of ["nope", "TERMS", "legal-approved", "constructor", "__proto__"]) expect((await api(on.app, null).get(`/api/legal/${slug}`)).statusCode, slug).toBe(404);
+  });
+
+  it("reports nothing recorded when there is no live account row to record on (Task 7 fix 1)", async () => {
+    expect(await on.services.terms.accept("usr_does_not_exist", "1")).toBe(false);
+    const old = await oldAccount(on);
+    expect(await on.services.terms.accept(old.user.id, "1")).toBe(true);
   });
 
   it("makes everyone accept again when BINHI_TERMS_VERSION changes", async () => {

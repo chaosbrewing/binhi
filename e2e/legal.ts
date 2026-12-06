@@ -25,6 +25,7 @@ import { chromium, type BrowserContext, type Page } from "playwright";
 import { getTestDatabaseUrl } from "../tests/test-database.js";
 import { runMigrations } from "../src/server/db/migrate.js";
 import { dismissWelcome } from "./onboarding-helpers.js";
+import { draftPhrases, filesContaining } from "../tests/legal-phrases.js";
 
 if (process.env.BINHI_E2E_BASE || process.argv.includes("--remote")) throw new Error("Legal tests run only against a local disposable test database.");
 const database = getTestDatabaseUrl();
@@ -273,6 +274,13 @@ try {
   const page3 = await ctx3.newPage();
   currentPage = page3;
   page3.setDefaultTimeout(20000);
+  // Every response the browser receives while legal is off, to check none of them carries draft text.
+  // Every address the browser loaded while legal is off. The bodies are fetched again afterwards, because a page that
+  // has already moved on often no longer holds them.
+  const offUrls = new Set<string>();
+  const legalRequests: string[] = [];
+  page3.on("response", (r) => { offUrls.add(r.url()); });
+  page3.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/api/legal/")) legalRequests.push(r.url()); });
   await page3.goto(`${off.base}/signup`);
   await page3.getByRole("button", { name: "Create account" }).waitFor();
   await page3.waitForTimeout(500);
@@ -288,7 +296,27 @@ try {
   assert.equal(offMe.termsRequired, false);
   const html = await ctx3.request.get(`${off.base}/terms`).then((r) => r.text());
   assert.ok(!html.includes("Not reviewed by a lawyer"), "the page HTML carries no draft text");
-  record("legal off: no terms box, no footer, the legal addresses show no text and send the person on");
+  // Task 7 fix 1: the draft text must not be reachable from the running app while unpublished.
+  const phrases = draftPhrases(process.cwd());
+  assert.deepEqual(legalRequests, [], "the page asks for no legal text while legal is off");
+  for (const slug of [...PAGES.map((x) => x.path.slice(1)), "nope"]) {
+    const r = await ctx3.request.get(`${off.base}/api/legal/${slug}`);
+    assert.equal(r.status(), 404, `/api/legal/${slug} answers 404 while off`);
+    const body = await r.text();
+    assert.ok(!phrases.some((p) => body.includes(p)), `/api/legal/${slug} carries no draft text`);
+  }
+  const carrying: string[] = [];
+  let scripts = 0;
+  for (const url of offUrls) {
+    if (new URL(url).pathname.endsWith(".js")) scripts++;
+    const body = await ctx3.request.get(url).then((r) => r.text(), () => "");
+    if (phrases.some((p) => body.includes(p))) carrying.push(url);
+  }
+  assert.ok(scripts > 0, "the check above looked at the scripts the page loaded");
+  assert.deepEqual(carrying, [], "no response the browser received while legal was off carries draft text");
+  const builtHits = filesContaining("dist/client", phrases).map((h) => `${h.file}: ${h.phrase}`);
+  assert.deepEqual(builtHits, [], "no built client file contains draft text");
+  record("legal off: no terms box, no footer, the legal addresses show no text and send the person on; /api/legal/* answers 404; no response and no built client file carries draft text", { phrases: phrases.length, addresses: offUrls.size, scripts, builtClientChecked: "dist/client" });
   succeeded = true;
 } finally {
   if (!succeeded) {

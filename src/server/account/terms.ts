@@ -38,10 +38,10 @@ export class TermsService {
     return (rows[0]?.v ?? null) !== this.currentVersion;
   }
 
-  /** Records acceptance of `version`, which must be the current one. Returns false (and writes nothing) otherwise. */
+  /** Records acceptance of `version`, which must be the current one. Returns false when nothing was recorded (wrong version, or no live account row). */
   async accept(userId: string, version: string): Promise<boolean> {
     if (!this.published || version !== this.currentVersion) return false;
-    await this.db.update(users).set({ termsVersion: version, termsAcceptedAt: new Date() }).where(and(eq(users.id, userId), isNull(users.deletedAt)));
-    return true;
+    const updated = await this.db.update(users).set({ termsVersion: version, termsAcceptedAt: new Date() }).where(and(eq(users.id, userId), isNull(users.deletedAt))).returning({ id: users.id });
+    return updated.length > 0;
   }
 }

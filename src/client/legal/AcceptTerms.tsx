@@ -25,7 +25,9 @@ export function AcceptTerms() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  // The heading exists only once loading is over, so focus is moved when the page first shows, not on the first render.
+  const showing = !loading && !!user && !!legal && termsRequired;
+  useEffect(() => { if (showing) heading.current?.focus(); }, [showing]);
 
   if (loading) return <div className="page-loading" role="status">Loading…</div>;
   if (!user) return <Navigate to="/signin" state={{ from: "/terms/accept" }} replace />;

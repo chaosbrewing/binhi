@@ -12,6 +12,7 @@ const api = {
   signup: vi.fn(),
   acceptTerms: vi.fn(),
   exportData: vi.fn(),
+  legalText: vi.fn(),
   authProviders: vi.fn(),
   startOAuth: vi.fn(),
   login: vi.fn(),
@@ -32,8 +33,9 @@ vi.mock("../../src/client/auth/AuthContext.js", () => ({ useAuth: () => auth }))
 import { ApiError } from "../../src/client/api.js";
 import { SignUp } from "../../src/client/auth/AuthScreens.js";
 import { AcceptTerms } from "../../src/client/legal/AcceptTerms.js";
-import { LEGAL_DOCS, LegalDocument } from "../../src/client/legal/LegalPage.js";
-import { LegalFooter, LEGAL_ORDER, LEGAL_TITLES } from "../../src/client/legal/LegalFooter.js";
+import { LegalDocument, LegalPage } from "../../src/client/legal/LegalPage.js";
+import { LegalFooter, LegalGate, LEGAL_ORDER, LEGAL_TITLES } from "../../src/client/legal/LegalFooter.js";
+import { LEGAL_TEXTS } from "../../src/server/legal/index.js";
 import { DataExportSection } from "../../src/client/dashboard/DataExportSection.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -102,6 +104,11 @@ describe("sign-up terms box", () => {
     expect(api.signup).not.toHaveBeenCalled();
     expect(q('[role="alert"]')?.textContent).toMatch(/Tick the box/);
     expect(document.activeElement).toBe(box);
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    // Ticking the box clears the message and the invalid state.
+    click(box);
+    expect(q('[role="alert"]')).toBeNull();
+    expect(box.hasAttribute("aria-invalid")).toBe(false);
   });
 
   it("when ticked, sends the current terms version", async () => {
@@ -144,6 +151,19 @@ describe("accept-now page", () => {
     expect(where()).toBe("/ai");
   });
 
+  it("moves focus to the heading once loading has finished, not only on the first render (Task 7 fix 1)", async () => {
+    // The same tree (same key) rendered twice, so AcceptTerms stays mounted and only the auth answer changes.
+    const tree = () => createElement(MemoryRouter, { key: "same", initialEntries: ["/terms/accept"] }, createElement(Routes, null, createElement(Route, { path: "/terms/accept", element: createElement(AcceptTerms) })));
+    auth = { ...base, loading: true, setTermsRequired: vi.fn() };
+    act(() => root.render(tree()));
+    await flush();
+    expect(q("h1")).toBeNull();
+    auth = { ...base, loading: false, setTermsRequired: vi.fn() };
+    act(() => root.render(tree()));
+    await flush();
+    expect(document.activeElement).toBe(q("h1"));
+  });
+
   it("shows the server's message in an alert when saving fails, and stays on the page", async () => {
     auth = { ...base, setTermsRequired: vi.fn() };
     api.acceptTerms.mockRejectedValue(new ApiError(400, "TERMS_VERSION_MISMATCH", "The terms have changed. Reload the page."));
@@ -181,8 +201,8 @@ describe("legal footer", () => {
     expect(q("nav")?.getAttribute("aria-label")).toBe("Legal");
     expect([...host.querySelectorAll("footer a")].map((a) => a.getAttribute("href"))).toEqual(LEGAL_ORDER.map((s) => `/${s}`));
     // The footer keeps its own copy of the titles so the texts can load later; it must match the texts.
-    expect([...host.querySelectorAll("footer a")].map((a) => a.textContent)).toEqual(LEGAL_ORDER.map((s) => LEGAL_DOCS[s].title));
-    expect(LEGAL_ORDER.map((s) => LEGAL_TITLES[s])).toEqual(LEGAL_ORDER.map((s) => LEGAL_DOCS[s].title));
+    expect([...host.querySelectorAll("footer a")].map((a) => a.textContent)).toEqual(LEGAL_ORDER.map((s) => LEGAL_TEXTS.get(s)!.title));
+    expect(LEGAL_ORDER.map((s) => LEGAL_TITLES[s])).toEqual(LEGAL_ORDER.map((s) => LEGAL_TEXTS.get(s)!.title));
   });
 
   it("stays out of the full-screen editors", () => {
@@ -195,6 +215,52 @@ describe("legal footer", () => {
     // The same footer does appear on an ordinary studio page, so the check above is not empty.
     renderAt("/projects", createElement(LegalFooter), "/projects");
     expect(q("footer")).not.toBeNull();
+  });
+});
+
+describe("legal page loading (Task 7 fix 1)", () => {
+  it("the gate sends the person home and asks for nothing while the legal pages are not published", async () => {
+    auth = { loading: false, legal: null };
+    renderAt("/terms", createElement(LegalGate, null, createElement(LegalPage, { slug: "terms" })));
+    await flush();
+    expect(where()).toBe("/");
+    expect(api.legalText).not.toHaveBeenCalled();
+    expect(q(".legal-doc")).toBeNull();
+  });
+
+  it("the gate does not render its child at all while unpublished, so the lazy page code is never requested", async () => {
+    let rendered = 0;
+    const Probe = () => { rendered++; return createElement("p", null, "probe"); };
+    auth = { loading: false, legal: null };
+    renderAt("/terms", createElement(LegalGate, null, createElement(Probe)));
+    await flush();
+    expect(rendered).toBe(0);
+    auth = { loading: false, legal: LEGAL };
+    renderAt("/terms", createElement(LegalGate, null, createElement(Probe)));
+    await flush();
+    expect(rendered).toBeGreaterThan(0);
+  });
+
+  it("asks the server for the text while published and shows it", async () => {
+    auth = { loading: false, legal: LEGAL };
+    api.legalText.mockResolvedValue({ slug: "terms", title: "Terms", markdown: "# Server heading\n\nWrite to [REPORT ADDRESS]." });
+    renderAt("/terms", createElement(LegalGate, null, createElement(LegalPage, { slug: "terms" })));
+    await flush();
+    expect(api.legalText).toHaveBeenCalledWith("terms");
+    expect(q("h1")?.textContent).toBe("Server heading");
+    expect(q<HTMLAnchorElement>("a[href='mailto:reports@binhi.test']")).not.toBeNull();
+  });
+
+  it("shows an alert with a retry when the text cannot be loaded", async () => {
+    auth = { loading: false, legal: LEGAL };
+    api.legalText.mockRejectedValueOnce(new ApiError(404, "NOT_FOUND", "Page not found"));
+    renderAt("/terms", createElement(LegalPage, { slug: "terms" }));
+    await flush();
+    expect(q("[role='alert']")?.textContent).toBe("Page not found");
+    api.legalText.mockResolvedValue({ slug: "terms", title: "Terms", markdown: "# Again" });
+    click(byText("button", "Try again"));
+    await flush();
+    expect(q("h1")?.textContent).toBe("Again");
   });
 });
 

@@ -221,6 +221,13 @@ export interface LegalSettings {
 }
 
 /** "Export my data": the file the browser saves, with the name the server gave it. */
+/** One legal page as the server sends it (GET /api/legal/:slug), only while the legal pages are published. */
+export interface LegalDocumentText {
+  slug: string;
+  title: string;
+  markdown: string;
+}
+
 export interface DataExportFile {
   blob: Blob;
   filename: string;
@@ -238,6 +245,7 @@ export const api = {
   signup: (email: string, password: string, displayName: string, acceptTerms?: string) =>
     request<{ user: User; termsRequired?: boolean }>("POST", "/api/auth/signup", { email, password, displayName, ...(acceptTerms !== undefined ? { acceptTerms } : {}) }),
   login: (email: string, password: string) => request<{ user: User; termsRequired?: boolean }>("POST", "/api/auth/login", { email, password }),
+  legalText: (slug: string) => request<LegalDocumentText>("GET", `/api/legal/${encodeURIComponent(slug)}`),
   acceptTerms: (version: string) => request<{ ok: true; termsRequired: false }>("POST", "/api/account/terms", { version }),
   exportData: async (): Promise<DataExportFile> => {
     let res: Response;
