@@ -77,18 +77,24 @@ export function BeforeYouPay({ plan, display, busy, error, onContinue, onBack }:
  * The billing part of the account page, drawn only when the server says billing is on. "Change plan"
  * opens the panel above; "Manage billing" asks the provider's portal address from the server.
  */
-export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string) => window.location.assign(url), notice = null }: {
+export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string) => window.location.assign(url), notice = null, subscribed = false }: {
   display?: PlanDisplayTable;
   navigate?: (url: string) => void;
   notice?: string | null;
+  /** True when the account already has an active or past-due subscription: plan changes then go through Manage billing only. */
+  subscribed?: boolean;
 }) {
+  // The server may say "already subscribed" to a checkout the page thought was fine (another tab, a late webhook).
+  const [alreadySubscribed, setAlreadySubscribed] = useState(false);
+  const [planMessage, setPlanMessage] = useState<string | null>(null);
+  const hasSubscription = subscribed || alreadySubscribed;
   const [open, setOpen] = useState(false);
   const [plan, setPlan] = useState<PaidPlanId>("plus");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [portalError, setPortalError] = useState<string | null>(null);
 
-  const go = async (call: () => Promise<{ url: string }>, fail: (m: string) => void) => {
+  const go = async (call: () => Promise<{ url: string }>, fail: (m: string) => void, onRefused?: (err: ApiError) => boolean) => {
     setBusy(true);
     fail("");
     try {
@@ -99,6 +105,7 @@ export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string
       }
       navigate(url);
     } catch (err) {
+      if (err instanceof ApiError && onRefused?.(err)) return;
       fail(err instanceof ApiError ? err.message : "We could not open the payment page. Nothing was charged. Please try again later.");
     } finally {
       setBusy(false);
@@ -110,12 +117,14 @@ export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string
     <section aria-labelledby="billing-heading">
       <h2 id="billing-heading">Billing</h2>
       {message && <p className="muted" role="status">{message}</p>}
+      {hasSubscription && <p className="muted">You have a subscription. Use Manage billing to change your plan or cancel.</p>}
       <div className="row gap">
-        <button type="button" className="btn" aria-expanded={open} onClick={() => { setOpen((v) => !v); setError(null); }}>Change plan</button>
+        {!hasSubscription && <button type="button" className="btn" aria-expanded={open} onClick={() => { setOpen((v) => !v); setError(null); }}>Change plan</button>}
         <button type="button" className="btn" disabled={busy} onClick={() => void go(() => api.portal(), (m) => setPortalError(m || null))}>Manage billing</button>
       </div>
       {portalError && <p className="form-error" role="alert">{portalError}</p>}
-      {open && (
+      {planMessage && <p className="form-error" role="alert">{planMessage}</p>}
+      {open && !hasSubscription && (
         <>
           <fieldset>
             <legend>Choose a plan</legend>
@@ -133,7 +142,14 @@ export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string
             busy={busy}
             error={error}
             onBack={() => { setOpen(false); setError(null); }}
-            onContinue={() => void go(() => api.checkout(plan, true), (m) => setError(m || null))}
+            onContinue={() => void go(() => api.checkout(plan, true), (m) => setError(m || null), (err) => {
+              if (err.code !== "ALREADY_SUBSCRIBED") return false;
+              setAlreadySubscribed(true);
+              setOpen(false);
+              setError(null);
+              setPlanMessage(err.message);
+              return true;
+            })}
           />
         </>
       )}
@@ -147,11 +163,12 @@ export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string
  * page is exactly what it was before.
  */
 export function BillingGate({ notice = null, display, navigate }: { notice?: string | null; display?: PlanDisplayTable; navigate?: (url: string) => void }) {
-  const [enabled, setEnabled] = useState(false);
+  const [state, setState] = useState<{ enabled: boolean; subscribed: boolean }>({ enabled: false, subscribed: true });
   useEffect(() => {
     let live = true;
-    api.billingStatus().then((r) => { if (live) setEnabled(r?.enabled === true); }, () => { if (live) setEnabled(false); });
+    // "Change plan" needs an explicit `subscribed: false`; a missing answer leaves only Manage billing.
+    api.billingStatus().then((r) => { if (live) setState({ enabled: r?.enabled === true, subscribed: r?.subscribed !== false }); }, () => { if (live) setState({ enabled: false, subscribed: true }); });
     return () => { live = false; };
   }, []);
-  return enabled ? <BillingSection notice={notice} display={display} navigate={navigate} /> : null;
+  return state.enabled ? <BillingSection notice={notice} display={display} navigate={navigate} subscribed={state.subscribed} /> : null;
 }

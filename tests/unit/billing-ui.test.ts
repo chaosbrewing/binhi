@@ -190,6 +190,79 @@ describe("Billing section", () => {
   });
 });
 
+describe("Billing section for an account that already has a subscription (fix round 1)", () => {
+  it("offers only Manage billing: no Change plan, no panel, no radio, no checkbox", () => {
+    render(createElement(BillingSection, { display: FIXTURE, navigate: vi.fn(), notice: null, subscribed: true }));
+    expect(byText("button", "Change plan")).toBeUndefined();
+    expect(byText("button", "Manage billing")).toBeDefined();
+    expect(q("h3")).toBeNull();
+    expect(q('input[type="radio"]')).toBeNull();
+    expect(q('input[type="checkbox"]')).toBeNull();
+    expect(host.textContent).toMatch(/Manage billing/);
+    expect(host.textContent).toMatch(/change your plan/i);
+  });
+
+  it("still opens the portal from Manage billing", async () => {
+    const navigate = vi.fn();
+    portal.mockResolvedValue({ url: "https://fake-billing.invalid/portal/2" });
+    render(createElement(BillingSection, { display: FIXTURE, navigate, notice: null, subscribed: true }));
+    click(byText("button", "Manage billing"));
+    await flush();
+    expect(navigate).toHaveBeenCalledWith("https://fake-billing.invalid/portal/2");
+  });
+
+  it("an account without a subscription keeps the Change plan behaviour", () => {
+    render(createElement(BillingSection, { display: FIXTURE, navigate: vi.fn(), notice: null, subscribed: false }));
+    expect(byText("button", "Change plan")).toBeDefined();
+    click(byText("button", "Change plan"));
+    expect(q("h3")?.textContent).toBe("Before you pay");
+    expect((byText("button", "Continue to payment") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("on 409 ALREADY_SUBSCRIBED shows the plain message, does not redirect, and takes Change plan away", async () => {
+    const navigate = vi.fn();
+    const message = "You already have a subscription. Use Manage billing to change your plan.";
+    checkout.mockRejectedValue(new ApiError(409, "ALREADY_SUBSCRIBED", message));
+    render(createElement(BillingSection, { display: FIXTURE, navigate, notice: null, subscribed: false }));
+    click(byText("button", "Change plan"));
+    click(q('input[type="checkbox"]'));
+    click(byText("button", "Continue to payment"));
+    await flush();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(q('[role="alert"]')?.textContent).toBe(message);
+    expect(byText("button", "Change plan")).toBeUndefined();
+    expect(q("h3")).toBeNull();
+    expect(byText("button", "Manage billing")).toBeDefined();
+  });
+});
+
+describe("Billing gate and the subscribed answer", () => {
+  const gate = () => render(createElement(BillingGate, { display: FIXTURE, navigate: vi.fn() }));
+
+  it("hides Change plan and keeps Manage billing when the server says subscribed", async () => {
+    billingStatus.mockResolvedValue({ enabled: true, subscribed: true });
+    gate();
+    await flush();
+    expect(byText("button", "Change plan")).toBeUndefined();
+    expect(byText("button", "Manage billing")).toBeDefined();
+  });
+
+  it("shows Change plan only when the server says subscribed is false: a missing answer hides it", async () => {
+    billingStatus.mockResolvedValue({ enabled: true });
+    gate();
+    await flush();
+    expect(byText("button", "Change plan")).toBeUndefined();
+    expect(byText("button", "Manage billing")).toBeDefined();
+  });
+
+  it("shows Change plan for an unsubscribed account", async () => {
+    billingStatus.mockResolvedValue({ enabled: true, subscribed: false });
+    gate();
+    await flush();
+    expect(byText("button", "Change plan")).toBeDefined();
+  });
+});
+
 describe("Coming back from the payment page", () => {
   it("never says the plan has changed: only the provider's confirmation changes it", () => {
     for (const key of ["success", "cancelled"] as const) {
@@ -214,7 +287,7 @@ describe("Billing gate on the account page", () => {
   const gate = () => render(createElement(BillingGate, { display: FIXTURE, navigate: vi.fn() }));
 
   it("draws the section only when the server says billing is enabled", async () => {
-    billingStatus.mockResolvedValue({ enabled: true });
+    billingStatus.mockResolvedValue({ enabled: true, subscribed: false });
     gate();
     await flush();
     expect(billingStatus).toHaveBeenCalledTimes(1);
@@ -245,7 +318,7 @@ describe("Billing gate on the account page", () => {
   });
 
   it("makes no payment-related call just by being shown", async () => {
-    billingStatus.mockResolvedValue({ enabled: true });
+    billingStatus.mockResolvedValue({ enabled: true, subscribed: false });
     gate();
     await flush();
     expect(checkout).not.toHaveBeenCalled();
