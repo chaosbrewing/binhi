@@ -104,6 +104,55 @@ describe("plan limits with enforcement on", () => {
     expect((await newSite(s, "Eleventh")).statusCode).toBe(200);
   });
 
+  describe("an account from before the cutoff that pays for a plan (final review finding 2)", () => {
+    const keepsLegacy = (plan: PaidPlanId) => ({
+      aiDraftsPerDay: Math.max(PLANS[plan].aiDraftsPerDay, PLANS.legacy.aiDraftsPerDay),
+      maxSites: Math.max(PLANS[plan].maxSites, PLANS.legacy.maxSites),
+      maxProjects: Math.max(PLANS[plan].maxProjects, PLANS.legacy.maxProjects),
+      maxMediaBytesPerSite: Math.max(PLANS[plan].maxMediaBytesPerSite, PLANS.legacy.maxMediaBytesPerSite),
+      maxMediaFilesPerSite: Math.max(PLANS[plan].maxMediaFilesPerSite, PLANS.legacy.maxMediaFilesPerSite),
+    });
+
+    it("keeps legacy's 50 websites and 500 projects while on active Plus, and still gets Plus's AI allowance", async () => {
+      const s = await signup(b.app);
+      await setCreatedAt(s.user.id, LONG_AGO);
+      await setSubscription(s.user.id, "plus", "active");
+      const res = (await api(b.app, s).get("/api/account/plan")).json();
+      expect(res.plan).toBe("plus");
+      expect(res.limits).toEqual(keepsLegacy("plus"));
+      expect(res.limits).toMatchObject({ maxSites: 50, maxProjects: 500, aiDraftsPerDay: PLANS.plus.aiDraftsPerDay });
+      // Past Plus's own 10 websites: the 11th is allowed, the 51st is refused with legacy's number.
+      await seedSites(s.user.id, 10);
+      expect((await newSite(s, "Eleventh")).statusCode).toBe(200);
+      await seedSites(s.user.id, 39); // 50 in total
+      const refused = await newSite(s, "Fifty-first");
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error.message).toBe("You can have up to 50 websites");
+    });
+
+    it("keeps at least legacy while past due inside the grace period, and has legacy after it or after a cancel", async () => {
+      const day = 24 * 60 * 60 * 1000;
+      const inside = await signup(b.app);
+      await setCreatedAt(inside.user.id, LONG_AGO);
+      await setSubscription(inside.user.id, "plus", "past_due", new Date(Date.now() - day));
+      expect((await api(b.app, inside).get("/api/account/plan")).json()).toMatchObject({ plan: "plus", limits: keepsLegacy("plus") });
+      const lapsed = await signup(b.app);
+      await setCreatedAt(lapsed.user.id, LONG_AGO);
+      await setSubscription(lapsed.user.id, "plus", "past_due", new Date(Date.now() - PAST_DUE_GRACE_MS - day));
+      expect((await api(b.app, lapsed).get("/api/account/plan")).json()).toMatchObject({ plan: "legacy", limits: PLANS.legacy });
+      const canceled = await signup(b.app);
+      await setCreatedAt(canceled.user.id, LONG_AGO);
+      await setSubscription(canceled.user.id, "plus", "canceled");
+      expect((await api(b.app, canceled).get("/api/account/plan")).json()).toMatchObject({ plan: "legacy", limits: PLANS.legacy });
+    });
+
+    it("leaves an account created after the cutoff on Plus's own numbers", async () => {
+      const s = await signup(b.app);
+      await setSubscription(s.user.id, "plus", "active");
+      expect((await api(b.app, s).get("/api/account/plan")).json()).toMatchObject({ plan: "plus", limits: PLANS.plus });
+    });
+  });
+
   it("does not let one account's plan change another's", async () => {
     const paid = await signup(b.app);
     const other = await signup(b.app);

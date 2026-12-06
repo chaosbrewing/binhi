@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAST_DUE_GRACE_MS, PLANS, resolvePlan, type PlanInput } from "../../src/core/plans.js";
+import { PAST_DUE_GRACE_MS, PLANS, effectiveLimits, isGrandfathered, resolvePlan, type PlanId, type PlanInput, type PlanLimits } from "../../src/core/plans.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const CUTOFF = new Date("2027-01-01T00:00:00.000Z");
@@ -107,5 +107,77 @@ describe("resolvePlan: subscriptions", () => {
     const sub = { plan: "plus" as const, status: "past_due" as const, pastDueSince: new Date("2020-01-01T00:00:00.000Z") };
     expect(resolvePlan(input({ now: new Date("2020-01-02T00:00:00.000Z"), subscription: sub }))).toBe("plus");
     expect(resolvePlan(input({ now: new Date("2020-01-08T00:00:00.000Z"), subscription: sub }))).toBe("legacy");
+  });
+});
+
+/**
+ * Final review finding 2: an account that existed before the cutoff must never fall below the limits it had
+ * (spec D-W7 and section 7), even while it pays for a plan whose own numbers are lower in some field (Plus has
+ * 10 websites and 250 projects; legacy has 50 and 500). For such an account each limit is the larger of its plan's
+ * number and legacy's. resolvePlan itself is unchanged: the account is still on Plus.
+ */
+describe("effectiveLimits: an account from before the cutoff never falls below legacy", () => {
+  const OLD = new Date(CUTOFF.getTime() - DAY);
+  const NEW = new Date(CUTOFF.getTime() + DAY);
+  const FIELDS = Object.keys(PLANS.legacy) as (keyof PlanLimits)[];
+  const maxOf = (plan: PlanId): PlanLimits => Object.fromEntries(FIELDS.map((f) => [f, Math.max(PLANS[plan][f], PLANS.legacy[f])])) as unknown as PlanLimits;
+
+  it("gives an old account with an active Plus subscription at least legacy's websites and projects, and Plus's larger AI allowance", () => {
+    const r = effectiveLimits(input({ userCreatedAt: OLD, subscription: { plan: "plus", status: "active", pastDueSince: null } }));
+    expect(r.plan).toBe("plus");
+    expect(r.limits).toEqual({ aiDraftsPerDay: 30, maxSites: 50, maxProjects: 500, maxMediaBytesPerSite: 200 * 1024 * 1024, maxMediaFilesPerSite: 500 });
+  });
+
+  it("does the same while past due inside the grace period, and gives legacy once the grace has passed", () => {
+    const inside = effectiveLimits(input({ userCreatedAt: OLD, subscription: { plan: "plus", status: "past_due", pastDueSince: new Date(NOW.getTime() - DAY) } }));
+    expect(inside.plan).toBe("plus");
+    expect(inside.limits).toEqual(maxOf("plus"));
+    const after = effectiveLimits(input({ userCreatedAt: OLD, subscription: { plan: "plus", status: "past_due", pastDueSince: new Date(NOW.getTime() - PAST_DUE_GRACE_MS - DAY) } }));
+    expect(after).toEqual({ plan: "legacy", limits: PLANS.legacy });
+  });
+
+  it("gives an old account whose subscription was canceled the legacy limits", () => {
+    expect(effectiveLimits(input({ userCreatedAt: OLD, subscription: { plan: "plus", status: "canceled", pastDueSince: null } }))).toEqual({ plan: "legacy", limits: PLANS.legacy });
+  });
+
+  it("leaves an account created at or after the cutoff on its plan's own numbers, paid, past due, canceled or none", () => {
+    for (const createdAt of [CUTOFF, NEW]) {
+      expect(effectiveLimits(input({ userCreatedAt: createdAt, subscription: { plan: "plus", status: "active", pastDueSince: null } }))).toEqual({ plan: "plus", limits: PLANS.plus });
+      expect(effectiveLimits(input({ userCreatedAt: createdAt, subscription: { plan: "pro", status: "past_due", pastDueSince: new Date(NOW.getTime() - DAY) } }))).toEqual({ plan: "pro", limits: PLANS.pro });
+      expect(effectiveLimits(input({ userCreatedAt: createdAt, subscription: { plan: "plus", status: "canceled", pastDueSince: null } }))).toEqual({ plan: "free", limits: PLANS.free });
+      expect(effectiveLimits(input({ userCreatedAt: createdAt }))).toEqual({ plan: "free", limits: PLANS.free });
+    }
+  });
+
+  it("takes the larger number field by field for every plan, so no field is ever lowered, including fields where the plan beats legacy", () => {
+    for (const plan of ["plus", "pro"] as const) {
+      const r = effectiveLimits(input({ userCreatedAt: OLD, subscription: { plan, status: "active", pastDueSince: null } }));
+      expect(r.limits).toEqual(maxOf(plan));
+      for (const f of FIELDS) {
+        expect(r.limits[f], `${plan}.${f}`).toBeGreaterThanOrEqual(PLANS.legacy[f]);
+        expect(r.limits[f], `${plan}.${f}`).toBeGreaterThanOrEqual(PLANS[plan][f]);
+      }
+    }
+    // Plus's AI allowance is above legacy's, so the maximum keeps Plus's number there.
+    expect(PLANS.plus.aiDraftsPerDay).toBeGreaterThan(PLANS.legacy.aiDraftsPerDay);
+    expect(effectiveLimits(input({ userCreatedAt: OLD, subscription: { plan: "plus", status: "active", pastDueSince: null } })).limits.aiDraftsPerDay).toBe(PLANS.plus.aiDraftsPerDay);
+  });
+
+  it("never returns the shared table itself, so a caller cannot change PLANS by editing the answer", () => {
+    const r = effectiveLimits(input({ userCreatedAt: NEW }));
+    expect(r.limits).not.toBe(PLANS.free);
+    const old = effectiveLimits(input({ userCreatedAt: OLD }));
+    expect(old.limits).not.toBe(PLANS.legacy);
+  });
+
+  it("calls an account grandfathered only when it was created strictly before the cutoff, or when there is no cutoff or no enforcement", () => {
+    expect(isGrandfathered({ enforced: true, cutoff: CUTOFF, userCreatedAt: new Date(CUTOFF.getTime() - 1) })).toBe(true);
+    expect(isGrandfathered({ enforced: true, cutoff: CUTOFF, userCreatedAt: CUTOFF })).toBe(false);
+    expect(isGrandfathered({ enforced: true, cutoff: null, userCreatedAt: NEW })).toBe(true);
+    expect(isGrandfathered({ enforced: false, cutoff: CUTOFF, userCreatedAt: NEW })).toBe(true);
+  });
+
+  it("with enforcement off gives legacy to everyone, subscribed or not", () => {
+    expect(effectiveLimits(input({ enforced: false, userCreatedAt: NEW, subscription: { plan: "plus", status: "active", pastDueSince: null } }))).toEqual({ plan: "legacy", limits: PLANS.legacy });
   });
 });

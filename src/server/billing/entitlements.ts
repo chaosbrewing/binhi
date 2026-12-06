@@ -2,15 +2,16 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import type { Config } from "../config.js";
 import { projects, sites, subscriptions, users } from "../db/schema.js";
-import { PLANS, resolvePlan, type PaidPlanId, type PlanId, type PlanInput, type PlanLimits, type SubscriptionStatus } from "../../core/plans.js";
+import { PLANS, effectiveLimits, type PaidPlanId, type PlanId, type PlanInput, type PlanLimits, type SubscriptionStatus } from "../../core/plans.js";
 
 const PAID_PLANS: readonly string[] = ["plus", "pro"];
 const STATUSES: readonly string[] = ["active", "past_due", "canceled"];
 
 /**
  * Turns an account into its plan and limits. The only reader of the subscription row for limit
- * purposes. It decides nothing itself: `resolvePlan` holds the rule, this class supplies its inputs
- * (the account's created_at, its subscription row and the current time).
+ * purposes. It decides nothing itself: `effectiveLimits` (which uses `resolvePlan` for the plan) holds the rule,
+ * this class supplies its inputs (the account's created_at, its subscription row and the current time). An account
+ * from before the cutoff never gets a limit below legacy's, whatever plan it pays for.
  *
  * Limits only ever block creating something new. Nothing here deletes, hides or locks what an
  * account already has, so a plan that ends or shrinks leaves every existing item openable,
@@ -46,8 +47,7 @@ export class EntitlementService {
         ? { plan: row.plan as PaidPlanId, status: row.status as SubscriptionStatus, pastDueSince: row.pastDueSince ?? null }
         : null,
     };
-    const plan = resolvePlan(input);
-    return { plan, limits: { ...PLANS[plan] } };
+    return effectiveLimits(input);
   }
 
   /** What the account holds now, counted the same way the creation checks count it (not deleted). */

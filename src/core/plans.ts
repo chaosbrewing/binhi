@@ -82,6 +82,35 @@ export function resolvePlan(i: PlanInput): PlanId {
 }
 
 /**
+ * True for an account that existed before plans were enforced: created strictly before the cutoff, or any
+ * account while enforcement is off or has no cutoff (the same rule resolvePlan uses for its legacy answer).
+ */
+export function isGrandfathered(i: Pick<PlanInput, "enforced" | "cutoff" | "userCreatedAt">): boolean {
+  if (!i.enforced || !i.cutoff) return true;
+  return i.userCreatedAt.getTime() < i.cutoff.getTime();
+}
+
+const LIMIT_FIELDS = Object.keys(PLANS.legacy) as (keyof PlanLimits)[];
+
+/**
+ * The plan and the limits that apply to an account. Pure, like resolvePlan, which still decides the plan.
+ *
+ * An account from before the cutoff never falls below what it had (spec D-W7 and section 7): each of its limits
+ * is the larger of its plan's number and legacy's, field by field. So an old account paying for Plus keeps
+ * legacy's 50 websites and 500 projects and also gets Plus's larger AI allowance. An account created at or after
+ * the cutoff gets its plan's own numbers. A fresh object every time, never the shared table.
+ */
+export function effectiveLimits(i: PlanInput): { plan: PlanId; limits: PlanLimits } {
+  const plan = resolvePlan(i);
+  const own = PLANS[plan];
+  if (!isGrandfathered(i)) return { plan, limits: { ...own } };
+  const floor = PLANS.legacy;
+  const limits = { ...own };
+  for (const f of LIMIT_FIELDS) limits[f] = Math.max(own[f], floor[f]);
+  return { plan, limits };
+}
+
+/**
  * What a person must be shown before paying for a plan: price, currency, tax and the renewal period. Every
  * field is `null` until the founder decides (D-W4 prices and names, D-W5 provider, country and currency).
  * While any field of a plan is null, checkout for that plan is refused (409 DISCLOSURE_INCOMPLETE) and the
