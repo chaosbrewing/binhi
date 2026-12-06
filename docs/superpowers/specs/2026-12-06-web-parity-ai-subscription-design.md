@@ -163,7 +163,7 @@ Nothing is dropped or renamed. `npm run db:compat` and the old-build integration
 
 ## 9. Legal pages (drafts in `docs/legal/`)
 
-`DRAFT-terms.md`, `DRAFT-privacy.md`, `DRAFT-refunds.md`, `DRAFT-ai-notice.md`. They use placeholders for the company name, country, contact address, payment provider and anything the code cannot tell. They are not legal advice and have not been read by a lawyer. They go into the app as pages `/terms`, `/privacy`, `/refunds` only after a qualified person has read them and the founder approves the text. Sign-up then shows an agreement line and records `terms_accepted_at` and `terms_version`. Accounts made before the pages exist, and accounts made through Google or Apple, have no acceptance. They get an accept-now step at their next sign-in. Checkout and the AI feature are refused until the account has accepted the current `terms_version`; changing the version asks everyone again. Because of this, the real billing adapter cannot go live before the legal pages are in the app (P7 before P6 goes live).
+`DRAFT-terms.md`, `DRAFT-privacy.md`, `DRAFT-refunds.md`, `DRAFT-ai-notice.md`, `DRAFT-reports-and-complaints.md` (a route to report published content, and to complain), and two internal drafts that never go in the app: `DRAFT-incident-runbook.md` and `DRAFT-subprocessors.md`. After an independent legal pack arrived on 2026-12-06 the drafts were revised and the comparison recorded in `REVIEW-independent-pack-v0.2.md`; that pack is an unapproved draft and does not satisfy D-W6. They use placeholders for the company name, country, contact address, payment provider and anything the code cannot tell. They are not legal advice and have not been read by a lawyer. The first three, plus `/reports` and `/complaints`, go into the app as pages `/terms`, `/privacy`, `/refunds`, `/reports`, `/complaints` only after a qualified person has read them and the founder approves the text. Sign-up then shows an agreement line and records `terms_accepted_at` and `terms_version`. Accounts made before the pages exist, and accounts made through Google or Apple, have no acceptance. They get an accept-now step at their next sign-in. Checkout and the AI feature are refused until the account has accepted the current `terms_version`; changing the version asks everyone again. Because of this, the real billing adapter cannot go live before the legal pages are in the app (P7 before P6 goes live).
 
 ## 10. Security and privacy
 
@@ -172,7 +172,8 @@ Nothing is dropped or renamed. `npm run db:compat` and the old-build integration
 - The AI route is authenticated, CSRF protected, size limited and uses the atomic allowance reservation. Errors from OpenAI are mapped to plain messages without echoing the response.
 - Rate limiting that must hold across processes is database-backed. The existing in-memory limiter stays for its current uses and is not relied on for money.
 - Logs for AI and billing hold counts, ids and outcomes, never sentences, answers, emails in billing lines or provider payloads.
-- Account deletion keeps working and extends to subscriptions and usage rows (billing records that the law requires are kept; retention is a legal question, D-W6).
+- Account deletion keeps working and extends to subscriptions and usage rows (billing records that the law requires are kept; retention is a legal question, D-W6). Deletion only marks content deleted today. A purge job, off until the founder sets `BINHI_PURGE_AFTER_DAYS`, is added in P7, and the privacy text does not say "erased" until it has been run and checked.
+- Checkout shows price, currency, tax, renewal and cancellation and needs a separate renewal confirmation. Accepting the terms never starts a payment.
 
 ## 11. Order, verification and rollout
 
@@ -235,5 +236,6 @@ The numbers in the two daily caps are proposals and belong to D-W4.
 - The cost of a draft in money; the price of `gpt-6-luna`.
 - That the shared studio changes apply cleanly to `main` without the desktop-gated parts; checked during P2.
 - Retention periods in the legal drafts; the code marks deleted content as deleted and no purge schedule was found.
+- Every legal statement in the independent pack, including the dates it quotes; the company's country, which decides which laws and which pack assumptions apply (D-W5).
 - Any provider's behaviour; no provider is chosen.
 - The live web app's current build, beyond what a visitor sees.
