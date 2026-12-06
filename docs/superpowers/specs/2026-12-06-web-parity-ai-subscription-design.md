@@ -154,7 +154,7 @@ Cost worksheet for the founder. From the two real drafts: roughly 2,770 input to
 
 ## 8. Data model (additive migration `0002`)
 
-- `binhi_subscriptions`: user id (unique), plan, status, provider, provider customer id, provider subscription id, current period end, cancel at period end, `past_due_since` (set when the status first becomes past due and kept on repeated failures, cleared on payment), updated at.
+- `binhi_subscriptions`: user id (unique), plan, status, provider, provider customer id, provider subscription id, current period end, cancel at period end, `past_due_since` (set when the status first becomes past due and kept on repeated failures, cleared on payment), `last_event_at` (time of the newest provider event applied, so older events that arrive late are ignored), updated at.
 - `binhi_billing_events`: provider event id (unique), type, received at, processed at. No card data, no raw bodies.
 - `binhi_ai_usage`: id, user id, UTC day, created at, outcome, input tokens, output tokens, project id. A count by user and day gives the allowance used.
 - `binhi_users`: add `terms_accepted_at` and `terms_version`, nullable, filled at sign-up once the legal pages exist.
