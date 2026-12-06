@@ -13,7 +13,7 @@ import { clearPrefs } from "../templates/prefs.js";
 import "../auth/social-auth.css";
 
 export function AccountPage() {
-  const { user, setUser } = useAuth();
+  const { user, setUser, plansEnforced } = useAuth();
   const nav = useNavigate();
   const billingReturn = new URLSearchParams(useLocation().search).get("billing");
   const [password, setPassword] = useState("");
@@ -37,6 +37,7 @@ export function AccountPage() {
   }, []);
   useEffect(() => { void refreshMethods(); }, [refreshMethods]);
 
+  // The plan section exists only while the server enforces plan limits. With every flag off nothing is requested or shown.
   const loadPlan = useCallback(async () => {
     setPlanError(null);
     try {
@@ -45,7 +46,7 @@ export function AccountPage() {
       setPlanError("Could not load your plan and usage.");
     }
   }, []);
-  useEffect(() => { void loadPlan(); }, [loadPlan]);
+  useEffect(() => { if (plansEnforced) void loadPlan(); }, [plansEnforced, loadPlan]);
 
   const providerLabel = (provider: SocialProvider) =>
     methods?.providers.find((item) => item.id === provider)?.label ?? (provider === "google" ? "Google" : "Apple");
@@ -202,7 +203,7 @@ export function AccountPage() {
             </>
           )}
         </section>
-        <PlanUsage data={plan} error={planError} onRetry={() => void loadPlan()} />
+        {plansEnforced && <PlanUsage data={plan} error={planError} onRetry={() => void loadPlan()} />}
         <BillingGate notice={billingReturn} />
         <DataExportSection />
         <section className="danger-zone">

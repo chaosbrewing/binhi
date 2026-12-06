@@ -234,7 +234,7 @@ export interface DataExportFile {
 }
 
 export const api = {
-  me: () => request<{ user: User | null; signupEnabled: boolean; termsRequired?: boolean; legal?: LegalSettings | null }>("GET", "/api/auth/me"),
+  me: () => request<{ user: User | null; signupEnabled: boolean; plansEnforced?: boolean; termsRequired?: boolean; legal?: LegalSettings | null }>("GET", "/api/auth/me"),
   authProviders: () => request<{ providers: ProviderStatus[] }>("GET", "/api/auth/providers"),
   authMethods: () => request<AuthMethods>("GET", "/api/auth/methods"),
   startOAuth: (provider: SocialProvider, intent: OAuthIntent) =>

@@ -137,6 +137,9 @@ try {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`${base}/account`);
     await page.getByRole("heading", { name: "Your account" }).waitFor();
+    await page.getByRole("heading", { name: "Delete account" }).waitFor();
+    // Every flag is off on this server, so the account page has no plan section (Task 8).
+    assert.equal(await page.getByRole("heading", { name: "Plan and usage" }).count(), 0);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.screenshot({ path: `${output}/03-account-${width}.png`, fullPage: true });
   }
