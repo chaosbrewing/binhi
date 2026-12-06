@@ -186,7 +186,9 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   /* ---------------------------------------------------------------- health */
   app.get("/api/health", async () => {
     await sql`select 1`;
-    return { ok: true, service: "binhi", version: "0.1.0", env: config.env, signupEnabled: config.allowSignup };
+    // The four feature flags, as booleans only, so a deployment can be checked from outside (scripts/smoke.mjs --expect-dark).
+    // No value, address, key or date is reported, only whether each feature is on.
+    return { ok: true, service: "binhi", version: "0.1.0", env: config.env, signupEnabled: config.allowSignup, ai: config.aiEnabled === true, billing: config.billingEnabled === true, plansEnforced: config.plansEnforced === true, legalPublished: termsSvc.published };
   });
 
   /* ------------------------------------------------------------------ auth */
@@ -237,7 +239,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   app.get("/api/auth/me", async (req) => {
     // `legal` is null while the legal pages are not published, so the page shows no link, page or checkbox.
     const legal = termsSvc.published ? { termsVersion: termsSvc.currentVersion, reportAddress: config.reportAddress ?? null, complaintsAddress: config.complaintsAddress ?? null } : null;
-    return { user: req.user, signupEnabled: config.allowSignup, termsRequired: req.user ? await termsSvc.required(req.user.id) : false, legal };
+    return { user: req.user, signupEnabled: config.allowSignup, plansEnforced: config.plansEnforced === true, termsRequired: req.user ? await termsSvc.required(req.user.id) : false, legal };
   });
 
   /* ------------------------------------------------------- terms and export */
