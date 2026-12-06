@@ -2,7 +2,8 @@
  * Plan definitions. This is the only place the plan numbers live: the server
  * reads them through the entitlement service and the client shows whatever the
  * server reports. Nothing here is final. Tier names and limits are an
- * undecided sketch (decision D-W4), and there are no prices in this file.
+ * undecided sketch (decision D-W4). There are no prices in this file: `PLAN_DISPLAY`
+ * has a place for them and every field of it is null until the founder decides.
  *
  * Limits block creating new things. They never delete or hide anything an
  * account already has.
@@ -78,4 +79,30 @@ export function resolvePlan(i: PlanInput): PlanId {
   }
   if (!i.cutoff) return "legacy";
   return i.userCreatedAt.getTime() < i.cutoff.getTime() ? "legacy" : "free";
+}
+
+/**
+ * What a person must be shown before paying for a plan: price, currency, tax and the renewal period. Every
+ * field is `null` until the founder decides (D-W4 prices and names, D-W5 provider, country and currency).
+ * While any field of a plan is null, checkout for that plan is refused (409 DISCLOSURE_INCOMPLETE) and the
+ * account page offers no payment. The table is frozen so nothing in production code can set a price at run
+ * time; tests give the server their own table through an app option, never by changing this one.
+ */
+export interface PlanDisplay {
+  price: string | null;
+  currency: string | null;
+  tax: string | null;
+  /** The renewal period in words, such as "month". Completes "I understand this renews every {period} until I cancel". */
+  period: string | null;
+}
+export type PlanDisplayTable = Readonly<Record<PaidPlanId, Readonly<PlanDisplay>>>;
+
+export const PLAN_DISPLAY: PlanDisplayTable = Object.freeze({
+  plus: Object.freeze({ price: null, currency: null, tax: null, period: null }),
+  pro: Object.freeze({ price: null, currency: null, tax: null, period: null }),
+});
+
+/** True only when all four fields hold text. A plan with any missing field cannot be offered for payment. */
+export function isDisclosureComplete(d: Readonly<PlanDisplay>): boolean {
+  return [d.price, d.currency, d.tax, d.period].every((v) => typeof v === "string" && v.trim() !== "");
 }
