@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthContext.js";
 import { OAuthCallbackNotice } from "../auth/OAuthCallbackNotice.js";
 import { Logo } from "../components/Logo.js";
 import { PlanUsage } from "./PlanUsage.js";
+import { DataExportSection } from "./DataExportSection.js";
 import { BillingGate } from "../billing/BillingSection.js";
 import { HelpMenu } from "../onboarding/HelpMenu.js";
 import { clearPrefs } from "../templates/prefs.js";
@@ -203,6 +204,7 @@ export function AccountPage() {
         </section>
         <PlanUsage data={plan} error={planError} onRetry={() => void loadPlan()} />
         <BillingGate notice={billingReturn} />
+        <DataExportSection />
         <section className="danger-zone">
           <h2>Delete account</h2>
           <p className="muted">Deleting your account removes every website, image, revision and published page, plus your photo projects, designs, templates, brand kits and asset library. Published sites go offline immediately.</p>

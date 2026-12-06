@@ -213,16 +213,46 @@ export interface AiStatus {
   limit: number;
 }
 
+/** What the page needs while the legal pages are published (Task 7); null while they are not. */
+export interface LegalSettings {
+  termsVersion: string;
+  reportAddress: string | null;
+  complaintsAddress: string | null;
+}
+
+/** "Export my data": the file the browser saves, with the name the server gave it. */
+export interface DataExportFile {
+  blob: Blob;
+  filename: string;
+}
+
 export const api = {
-  me: () => request<{ user: User | null; signupEnabled: boolean }>("GET", "/api/auth/me"),
+  me: () => request<{ user: User | null; signupEnabled: boolean; termsRequired?: boolean; legal?: LegalSettings | null }>("GET", "/api/auth/me"),
   authProviders: () => request<{ providers: ProviderStatus[] }>("GET", "/api/auth/providers"),
   authMethods: () => request<AuthMethods>("GET", "/api/auth/methods"),
   startOAuth: (provider: SocialProvider, intent: OAuthIntent) =>
     request<{ redirectUrl: string }>("POST", `/api/auth/${provider}/start`, { intent }),
   reauthenticate: (password: string) => request<{ ok: true }>("POST", "/api/auth/reauth", { password }),
   unlinkIdentity: (id: string) => request<{ ok: true }>("DELETE", `/api/auth/identities/${encodeURIComponent(id)}`),
-  signup: (email: string, password: string, displayName: string) => request<{ user: User }>("POST", "/api/auth/signup", { email, password, displayName }),
-  login: (email: string, password: string) => request<{ user: User }>("POST", "/api/auth/login", { email, password }),
+  /** `acceptTerms` is the terms version the person agreed to on the sign-up page; sent only when the box was ticked. */
+  signup: (email: string, password: string, displayName: string, acceptTerms?: string) =>
+    request<{ user: User; termsRequired?: boolean }>("POST", "/api/auth/signup", { email, password, displayName, ...(acceptTerms !== undefined ? { acceptTerms } : {}) }),
+  login: (email: string, password: string) => request<{ user: User; termsRequired?: boolean }>("POST", "/api/auth/login", { email, password }),
+  acceptTerms: (version: string) => request<{ ok: true; termsRequired: false }>("POST", "/api/account/terms", { version }),
+  exportData: async (): Promise<DataExportFile> => {
+    let res: Response;
+    try {
+      res = await fetch("/api/account/export", { credentials: "same-origin", headers: { "x-binhi-request": "editor" } });
+    } catch {
+      throw new ApiError(0, "OFFLINE", "You appear to be offline. Try again when the connection returns.");
+    }
+    if (!res.ok) {
+      const err = (safeJson(await res.text()) as { error?: { code?: string; message?: string } } | null)?.error;
+      throw new ApiError(res.status, err?.code ?? "ERROR", err?.message ?? `Request failed (${res.status})`);
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "binhi-export.json";
+    return { blob: await res.blob(), filename: name };
+  },
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout"),
   plan: () => request<PlanSummary>("GET", "/api/account/plan"),
   aiStatus: () => request<AiStatus>("GET", "/api/ai/status"),

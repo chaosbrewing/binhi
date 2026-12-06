@@ -7,6 +7,8 @@ import { ToastProvider } from "./components/Toast.js";
 import { applyStoredTheme } from "./theme.js";
 import { StudioHome } from "./studio/StudioHome.js";
 import { StudioOnboarding } from "./onboarding/StudioOnboarding.js";
+import { LegalFooter } from "./legal/LegalFooter.js";
+import { AcceptTerms } from "./legal/AcceptTerms.js";
 import "./styles/app.css";
 import "./studio/studio.css";
 import "./studio/design/fonts.css";
@@ -24,14 +26,19 @@ const LibraryPage = lazy(() => import("./studio/LibraryPage.js").then((m) => ({ 
 const TemplatesPage = lazy(() => import("./templates/TemplatesPage.js").then((m) => ({ default: m.TemplatesPage })));
 const BrandKitsPage = lazy(() => import("./studio/BrandKitsPage.js").then((m) => ({ default: m.BrandKitsPage })));
 const DesignStudioHome = lazy(() => import("./studio/design/DesignStudioHome.js").then((m) => ({ default: m.DesignStudioHome })));
+const LegalPage = lazy(() => import("./legal/LegalPage.js").then((m) => ({ default: m.LegalPage })));
 const AiPage = lazy(() => import("./ai/AiPage.js").then((m) => ({ default: m.AiPage })));
 const DesignEditor = lazy(() => import("./studio/design/DesignEditor.js").then((m) => ({ default: m.DesignEditor })));
 
+/** Pages a signed-in person can open before accepting new terms: the account page, so they can export or delete. */
+const TERMS_EXEMPT = new Set(["/account"]);
+
 function RequireAuth({ children }: { children: React.ReactElement }) {
-  const { user, loading } = useAuth();
+  const { user, loading, termsRequired } = useAuth();
   const loc = useLocation();
   if (loading) return <div className="page-loading" role="status">Loading…</div>;
   if (!user) return <Navigate to="/signin" state={{ from: loc.pathname }} replace />;
+  if (termsRequired && !TERMS_EXEMPT.has(loc.pathname)) return <Navigate to="/terms/accept" state={{ from: loc.pathname }} replace />;
   return children;
 }
 
@@ -44,6 +51,12 @@ function App() {
     <Routes>
       <Route path="/signin" element={<SignIn />} />
       <Route path="/signup" element={<SignUp />} />
+      <Route path="/terms" element={<DeferredRoute><LegalPage slug="terms" /></DeferredRoute>} />
+      <Route path="/privacy" element={<DeferredRoute><LegalPage slug="privacy" /></DeferredRoute>} />
+      <Route path="/refunds" element={<DeferredRoute><LegalPage slug="refunds" /></DeferredRoute>} />
+      <Route path="/reports" element={<DeferredRoute><LegalPage slug="reports" /></DeferredRoute>} />
+      <Route path="/complaints" element={<DeferredRoute><LegalPage slug="complaints" /></DeferredRoute>} />
+      <Route path="/terms/accept" element={<AcceptTerms />} />
       <Route path="/" element={<RequireAuth><StudioHome /></RequireAuth>} />
       <Route path="/projects" element={<RequireAuth><DeferredRoute><ProjectsPage /></DeferredRoute></RequireAuth>} />
       <Route path="/recent" element={<RequireAuth><DeferredRoute><ProjectsPage /></DeferredRoute></RequireAuth>} />
@@ -74,6 +87,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <AuthProvider>
         <ToastProvider>
           <App />
+          <LegalFooter />
           <StudioOnboarding />
         </ToastProvider>
       </AuthProvider>
