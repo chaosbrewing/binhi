@@ -18,7 +18,50 @@ const Env = z.object({
     .optional()
     .transform((v) => v === undefined || v === "true" || v === "1"),
   BINHI_MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(8 * 1024 * 1024),
+  /** Plan limits apply only when this is on. Ships off. Anything but a clear yes or no is an error, so a typo cannot leave it quietly off. */
+  BINHI_PLANS_ENFORCED: z
+    .string()
+    .optional()
+    .transform((v, ctx) => {
+      const t = (v ?? "").trim().toLowerCase();
+      if (t === "" || t === "false" || t === "0") return false;
+      if (t === "true" || t === "1") return true;
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'must be "true" or "false"' });
+      return z.NEVER;
+    }),
+  /** Accounts created strictly before this time keep the legacy limits. ISO 8601 with a UTC offset, or a date alone (midnight UTC). */
+  BINHI_PLANS_CUTOFF: z
+    .string()
+    .optional()
+    .transform((v, ctx) => {
+      const t = (v ?? "").trim();
+      if (t === "") return null;
+      const d = parseCutoff(t);
+      if (!d) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "must be an ISO 8601 date such as 2027-01-01 or 2027-01-01T00:00:00Z" });
+        return z.NEVER;
+      }
+      return d;
+    }),
+}).superRefine((e, ctx) => {
+  if (e.BINHI_PLANS_ENFORCED && !e.BINHI_PLANS_CUTOFF) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_PLANS_CUTOFF"], message: "is required when BINHI_PLANS_ENFORCED is true (accounts created before it keep their current limits)" });
+  }
 });
+
+const CUTOFF_FORMAT = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2}))?$/;
+
+/** Strict ISO 8601: a real calendar date, and when a time is given it carries a zone, so the instant never depends on this machine's time zone. */
+function parseCutoff(text: string): Date | null {
+  const m = CUTOFF_FORMAT.exec(text);
+  if (!m) return null;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return null;
+  if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59 || Number(m[6] ?? 0) > 59)) return null;
+  const d = new Date(text);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 
 export type Config = {
   oauth: OAuthConfig;
@@ -34,6 +77,13 @@ export type Config = {
   maxUploadBytes: number;
   /** Internal URL the server uses to verify its own published pages (defaults to publicUrl). */
   verifyBaseUrl: string;
+  /**
+   * Plan limits apply only when this is true; otherwise every account has the legacy limits.
+   * Optional so a Config built by hand (the desktop's) keeps compiling; absent means off.
+   */
+  plansEnforced?: boolean;
+  /** Accounts created strictly before this keep the legacy limits. Always set when plansEnforced is true. */
+  plansCutoff?: Date | null;
 };
 
 /**
@@ -90,5 +140,7 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): Config {
     allowSignup: e.BINHI_ALLOW_SIGNUP,
     maxUploadBytes: e.BINHI_MAX_UPLOAD_BYTES,
     verifyBaseUrl: (env.BINHI_VERIFY_BASE_URL ?? e.BINHI_PUBLIC_URL).replace(/\/$/, ""),
+    plansEnforced: e.BINHI_PLANS_ENFORCED,
+    plansCutoff: e.BINHI_PLANS_CUTOFF,
   };
 }

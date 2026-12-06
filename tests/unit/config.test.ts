@@ -69,3 +69,60 @@ describe("Replit host defaults", () => {
       .toThrow("BINHI_SESSION_SECRET");
   });
 });
+
+describe("plan enforcement settings", () => {
+  const base = {
+    BINHI_DATABASE_URL: "postgres://example.invalid/binhi",
+    BINHI_SESSION_SECRET: "test-secret-test-secret-test-secret",
+    BINHI_PUBLIC_URL: "https://binhi.test",
+    NODE_ENV: "test",
+  };
+
+  it("ships off: not enforced and no cutoff by default", () => {
+    const config = loadConfig(base);
+    expect(config.plansEnforced).toBe(false);
+    expect(config.plansCutoff).toBeNull();
+  });
+
+  it("refuses to start with enforcement on and no cutoff", () => {
+    expect(() => loadConfig({ ...base, BINHI_PLANS_ENFORCED: "true" })).toThrow(/BINHI configuration error.*BINHI_PLANS_CUTOFF/);
+    expect(() => loadConfig({ ...base, BINHI_PLANS_ENFORCED: "true", BINHI_PLANS_CUTOFF: "" })).toThrow(/BINHI_PLANS_CUTOFF/);
+    expect(() => loadConfig({ ...base, BINHI_PLANS_ENFORCED: "1" })).toThrow(/BINHI_PLANS_CUTOFF/);
+  });
+
+  it("refuses a cutoff that is not a valid ISO date, whether or not enforcement is on", () => {
+    for (const bad of ["tomorrow", "2027-13-01", "2027-02-30", "01/01/2027", "2027-01-01T00:00:00", "1799999999"]) {
+      expect(() => loadConfig({ ...base, BINHI_PLANS_ENFORCED: "true", BINHI_PLANS_CUTOFF: bad }), bad).toThrow(/BINHI configuration error.*BINHI_PLANS_CUTOFF/);
+      expect(() => loadConfig({ ...base, BINHI_PLANS_CUTOFF: bad }), bad).toThrow(/BINHI_PLANS_CUTOFF/);
+    }
+  });
+
+  it("refuses a flag value it does not understand instead of silently leaving enforcement off", () => {
+    for (const bad of ["yes", "on", "enabled", "2"]) {
+      expect(() => loadConfig({ ...base, BINHI_PLANS_ENFORCED: bad }), bad).toThrow(/BINHI configuration error.*BINHI_PLANS_ENFORCED/);
+    }
+  });
+
+  it("returns enforcement on and the cutoff as a Date when both are valid", () => {
+    const config = loadConfig({ ...base, BINHI_PLANS_ENFORCED: "true", BINHI_PLANS_CUTOFF: "2027-01-01T00:00:00Z" });
+    expect(config.plansEnforced).toBe(true);
+    expect(config.plansCutoff).toBeInstanceOf(Date);
+    expect(config.plansCutoff!.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+  });
+
+  it("reads a date-only cutoff as midnight UTC and accepts an offset", () => {
+    expect(loadConfig({ ...base, BINHI_PLANS_ENFORCED: "true", BINHI_PLANS_CUTOFF: "2027-01-01" }).plansCutoff!.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+    expect(loadConfig({ ...base, BINHI_PLANS_ENFORCED: "1", BINHI_PLANS_CUTOFF: "2027-01-01T02:00:00+02:00" }).plansCutoff!.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+  });
+
+  it("keeps a cutoff when enforcement is explicitly off", () => {
+    const config = loadConfig({ ...base, BINHI_PLANS_ENFORCED: "false", BINHI_PLANS_CUTOFF: "2027-01-01" });
+    expect(config.plansEnforced).toBe(false);
+    expect(config.plansCutoff).toBeInstanceOf(Date);
+  });
+
+  it("accepts a cutoff in the past or the future", () => {
+    expect(loadConfig({ ...base, BINHI_PLANS_ENFORCED: "true", BINHI_PLANS_CUTOFF: "2001-01-01" }).plansEnforced).toBe(true);
+    expect(loadConfig({ ...base, BINHI_PLANS_ENFORCED: "true", BINHI_PLANS_CUTOFF: "2999-01-01" }).plansEnforced).toBe(true);
+  });
+});
