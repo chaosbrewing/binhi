@@ -1,0 +1,73 @@
+# BINHI Privacy Policy (DRAFT)
+
+**DRAFT. Not legal advice. Not reviewed by a lawyer. Not published.** Written 2026-12-06 by an AI assistant from what the BINHI code and records show. Anything in [square brackets] could not be established from the code and needs the founder or a qualified person. Items marked CONFIRM state what the code appears to do and must be checked on the live service before this text is used.
+
+Version: DRAFT-0.1
+
+## 1. Who is responsible
+
+[COMPANY LEGAL NAME], [COUNTRY] ("we") runs BINHI at [WEB ADDRESS]. Contact for privacy questions: [CONTACT EMAIL]. [DATA PROTECTION OFFICER OR REPRESENTATIVE IF REQUIRED BY LAW.]
+
+## 2. What we collect, and why
+
+| What | Detail | Why |
+|---|---|---|
+| Account | Your name, email address and a scrambled form of your password (a salted hash, never the password itself). If you sign in with Google or Apple: the identifier they give us and the email they share | To make and secure your account |
+| Your content | Websites, pages and their saved versions, designs, photo projects, uploaded images and files, brand kits, template favourites | To provide BINHI |
+| Visitor answers | If you add a form to a published website, the answers visitors submit, the page they came from and the time | To give them to you, the website owner |
+| Sessions | A sign-in record with a random token (stored only as a hash), the browser's identification text and an expiry of 30 days | To keep you signed in |
+| Activity record | For actions such as creating, publishing or deleting a site, or account changes: your account id, the site id, what happened, the time and the IP address it came from | Security, fault finding and abuse prevention |
+| AI drafts | When you press Send on a draft: who, when, whether it worked, how many tokens it used and the project it made. **We do not store the sentence you typed or the answer** | To apply your daily allowance and control cost |
+| Plan and payment | Your plan, its status, the payment provider's customer and subscription ids, and the end of the paid period. **We do not receive or store card numbers** | To give you the plan you bought |
+| Agreement | The version of the terms you accepted and when | To show you agreed |
+
+## 3. How AI drafting uses your words
+
+When you press Send on "Draft with AI", your sentence, with the names, descriptions and sizes of BINHI's built-in designs and sample wording of the chosen design, goes from our server to OpenAI (`api.openai.com`). We ask OpenAI not to store the exchange. OpenAI states that data sent through its API is not used to train its models unless the account opts in, and that it may keep abuse-monitoring logs for up to 30 days [CONFIRM against OpenAI's current terms before publishing]. We cannot control what OpenAI does with it. Do not put secrets or other people's personal information in your sentence. Nothing else you have made in BINHI is sent.
+
+## 4. Who else handles your data
+
+| Who | For | Where |
+|---|---|---|
+| Replit | Hosting the app and its database | [REGION: CONFIRM] |
+| OpenAI | AI drafting, only when you press Send | [REGION: CONFIRM] |
+| [PAYMENT PROVIDER] | Taking payments and invoices, if you buy a plan | [REGION] |
+| Google or Apple | Sign-in, only if you use it | [REGION] |
+
+We do not sell your data and do not use advertising trackers. The app does not load analytics or advertising scripts [CONFIRM at launch]. We share data with others only as above, to follow the law, or to protect people and BINHI.
+
+## 5. Cookies
+
+BINHI sets one cookie that is needed to keep you signed in (`binhi_session`, up to 30 days) and short-lived security cookies during sign-in with Google or Apple. We do not set advertising or analytics cookies [CONFIRM at launch]. Because they are necessary, we do not ask for a choice.
+
+## 6. How long we keep it
+
+| Data | Kept |
+|---|---|
+| Account and content | Until you delete your account |
+| After you delete your account | Websites are unpublished. Content is marked deleted and [PURGE PERIOD: NOT FOUND IN CODE, TO DECIDE]. Your email is replaced with a placeholder and sign-in is removed |
+| Sessions | 30 days or until you sign out |
+| Activity record | [RETENTION: TO DECIDE] |
+| AI draft counts | [RETENTION: TO DECIDE] |
+| Payment records | As long as the law requires [PERIOD] |
+| Backups | [BACKUP PERIOD: TO CONFIRM with Replit] |
+
+## 7. Your choices and rights
+
+You can see your account details and delete your account from your account page. Changing your name or email and exporting your data are not in the app yet [FEATURES PLANNED: until they exist, say here how to ask us to do it]. [RIGHTS UNDER APPLICABLE LAW: ACCESS, CORRECTION, DELETION, OBJECTION, COMPLAINT TO THE REGULATOR: CONFIRM WHICH LAW APPLIES, E.g. PHILIPPINES DATA PRIVACY ACT, GDPR.] To use a right, write to [CONTACT EMAIL]. We will answer within [PERIOD].
+
+## 8. Visitors to websites made with BINHI
+
+Websites made with BINHI belong to their owners. If you visit one and fill in a form, the website owner decides what to do with your answers; BINHI stores them for the owner. Ask the website owner about your rights over them.
+
+## 9. Security
+
+Passwords are hashed. Sign-in sessions use random tokens stored as hashes. Uploads are checked. Connections use HTTPS. No system is perfectly safe. If a breach affects you we will tell you as the law requires [CONFIRM].
+
+## 10. Children
+
+BINHI is not meant for people under [MINIMUM AGE]. If you think a child has made an account, write to us and we will delete it.
+
+## 11. Changes and contact
+
+We will say here when this policy changes and tell you [HOW] for important changes. Contact: [CONTACT EMAIL].
