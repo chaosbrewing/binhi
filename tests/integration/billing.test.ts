@@ -2,18 +2,23 @@
  * Billing (Task 6): applying provider events (review focus 2), then the webhook, checkout and portal routes,
  * then account deletion. Disposable test database only. The provider is the fake one; nothing leaves this machine.
  */
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { Writable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import type { BinhiApp } from "../../src/server/app.js";
 import { createDb } from "../../src/server/db/client.js";
 import { billingEvents, subscriptions, users } from "../../src/server/db/schema.js";
 import { newId } from "../../src/core/ids.js";
-import { PAST_DUE_GRACE_MS } from "../../src/core/plans.js";
+import { PAST_DUE_GRACE_MS, PLAN_DISPLAY, type PaidPlanId, type PlanDisplayTable } from "../../src/core/plans.js";
+import { SESSION_COOKIE } from "../../src/server/auth/session.js";
+import { WEBHOOK_LIMIT, WEBHOOK_MAX_BYTES } from "../../src/server/billing/routes.js";
 import { BillingService } from "../../src/server/billing/service.js";
 import { EntitlementService } from "../../src/server/billing/entitlements.js";
-import { FakeProvider } from "../../src/server/billing/fake.js";
+import { FAKE_WEBHOOK_SECRET as FAKE_SECRET, FakeProvider } from "../../src/server/billing/fake.js";
 import type { NormalizedEvent } from "../../src/server/billing/provider.js";
-import { TEST_DATABASE_URL, testApp } from "../helpers.js";
+import { api, TEST_DATABASE_URL, testApp, type Session } from "../helpers.js";
 
 let b: BinhiApp;
 const fake = new FakeProvider();
@@ -331,5 +336,539 @@ describe("concurrent delivery (review focus 2)", () => {
       await close();
     }
     for (const userId of ids) expect(await rowFor(userId), userId).toMatchObject({ status: "active", pastDueSince: null });
+  });
+});
+
+
+/* ======================================================================== routes */
+
+/** Test-only values, deliberately not price-shaped: the shipped table holds none and no price is written anywhere in code. */
+const COMPLETE: PlanDisplayTable = {
+  plus: { price: "TEST-PRICE-PLUS", currency: "TEST-CURRENCY", tax: "TEST-TAX-NOTE", period: "test-period" },
+  pro: { price: "TEST-PRICE-PRO", currency: "TEST-CURRENCY", tax: "TEST-TAX-NOTE", period: "test-period" },
+};
+const withNull = (plan: PaidPlanId, field: "price" | "currency" | "tax" | "period"): PlanDisplayTable => ({ ...COMPLETE, [plan]: { ...COMPLETE[plan], [field]: null } });
+
+const MARKER = "MARKER-secret-text-0042";
+const billingOn = { BINHI_BILLING_ENABLED: "true", BINHI_BILLING_PROVIDER: "fake" };
+const enforced = { BINHI_PLANS_ENFORCED: "true", BINHI_PLANS_CUTOFF: "2020-01-01T00:00:00Z" };
+
+function logCapture() {
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk, _enc, cb) {
+      lines.push(String(chunk));
+      cb();
+    },
+  });
+  return { stream, text: () => lines.join("") };
+}
+
+/** A provider that throws, to show what the routes do when the provider is down. */
+class BrokenProvider extends FakeProvider {
+  override async createCheckout(): Promise<{ url: string }> {
+    throw new Error(`provider down ${MARKER}`);
+  }
+  override async createPortal(): Promise<{ url: string }> {
+    throw new Error(`provider down ${MARKER}`);
+  }
+  override async cancelSubscription(): Promise<void> {
+    throw new Error(`provider down ${MARKER}`);
+  }
+}
+
+/** A provider that answers with an address the page must not be sent to. */
+class UnsafeProvider extends FakeProvider {
+  override async createCheckout(): Promise<{ url: string }> {
+    return { url: "javascript:alert(1)" };
+  }
+}
+
+async function sessionFor(app: BinhiApp): Promise<Session> {
+  const id = newId("usr");
+  const email = `${id}@example.com`;
+  await app.db.insert(users).values({ id, email, passwordHash: "not-a-real-hash", displayName: "Tester" });
+  const session = await app.services.sessions.create(id, "billing-test");
+  return { cookie: `${SESSION_COOKIE}=${session.token}`, user: { id, email, displayName: "Tester" } };
+}
+
+/** What a provider would post: no cookie, no CSRF header, the exact body and the signature headers. */
+const deliver = (app: BinhiApp, p: { body: string; headers: Record<string, string> }, extra: Record<string, string> = {}) =>
+  app.app.inject({ method: "POST", url: "/api/billing/webhook", headers: { "content-type": "application/json", ...p.headers, ...extra }, payload: p.body });
+
+describe("billing routes with billing off (the shipped default)", () => {
+  let off: BinhiApp;
+  let provider: FakeProvider;
+  beforeAll(async () => {
+    provider = new FakeProvider();
+    // A provider is configured and the display table is complete, but the switch is off: nothing may happen.
+    off = await testApp({ BINHI_BILLING_PROVIDER: "fake" }, { billingProvider: provider, planDisplay: COMPLETE });
+  });
+  afterAll(async () => off.close());
+
+  it("refuses checkout and portal with 403 BILLING_DISABLED, signed in or not, and never calls the provider", async () => {
+    const s = await sessionFor(off);
+    for (const who of [s, null]) {
+      const checkout = await api(off.app, who).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
+      expect(checkout.statusCode).toBe(403);
+      expect(checkout.json().error.code).toBe("BILLING_DISABLED");
+      const portal = await api(off.app, who).post("/api/billing/portal", {});
+      expect(portal.statusCode).toBe(403);
+      expect(portal.json().error.code).toBe("BILLING_DISABLED");
+    }
+    expect(provider.checkouts).toHaveLength(0);
+    expect(provider.portals).toHaveLength(0);
+  });
+
+  it("refuses a webhook with 403 BILLING_DISABLED and stores nothing, even with a valid signature", async () => {
+    const s = await sessionFor(off);
+    const res = await deliver(off, provider.emit("subscription.updated", { userId: s.user.id }));
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("BILLING_DISABLED");
+    expect(await off.db.select().from(billingEvents)).toHaveLength(0);
+    expect(await off.db.select().from(subscriptions)).toHaveLength(0);
+  });
+
+  it("reports disabled in the status and needs sign-in", async () => {
+    const s = await sessionFor(off);
+    const res = await api(off.app, s).get("/api/billing/status");
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ enabled: false });
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect((await api(off.app, null).get("/api/billing/status")).statusCode).toBe(401);
+  });
+
+  it("leaves the plan endpoint exactly as it was", async () => {
+    const s = await sessionFor(off);
+    const res = await api(off.app, s).get("/api/account/plan");
+    expect(Object.keys(res.json()).sort()).toEqual(["limits", "plan", "usage"]);
+  });
+});
+
+describe("checkout and portal with billing on", () => {
+  let on: BinhiApp;
+  let provider: FakeProvider;
+  const logs = logCapture();
+  beforeAll(async () => {
+    provider = new FakeProvider();
+    on = await testApp({ ...billingOn, ...enforced }, { billingProvider: provider, planDisplay: COMPLETE, logStream: logs.stream });
+  });
+  afterAll(async () => on.close());
+  beforeEach(async () => {
+    provider.checkouts.length = 0;
+    provider.portals.length = 0;
+    provider.cancellations.length = 0;
+    await on.sql`truncate binhi_subscriptions, binhi_billing_events`;
+  });
+
+  it("needs sign-in for checkout, portal and status: 401 and the provider is not called", async () => {
+    expect((await api(on.app, null).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true })).statusCode).toBe(401);
+    expect((await api(on.app, null).post("/api/billing/portal", {})).statusCode).toBe(401);
+    expect((await api(on.app, null).get("/api/billing/status")).statusCode).toBe(401);
+    expect(provider.checkouts).toHaveLength(0);
+    expect(provider.portals).toHaveLength(0);
+  });
+
+  it("needs the CSRF request header on checkout and portal", async () => {
+    const s = await sessionFor(on);
+    for (const url of ["/api/billing/checkout", "/api/billing/portal"]) {
+      const res = await on.app.inject({ method: "POST", url, headers: { cookie: s.cookie }, payload: { plan: "plus", renewalConfirmed: true } });
+      expect(res.statusCode, url).toBe(403);
+    }
+    expect(provider.checkouts).toHaveLength(0);
+  });
+
+  it("reports enabled in the status", async () => {
+    const s = await sessionFor(on);
+    expect((await api(on.app, s).get("/api/billing/status")).json()).toEqual({ enabled: true });
+  });
+
+  it("returns the provider's payment address, and builds the return addresses from the configured public URL only", async () => {
+    const s = await sessionFor(on);
+    const res = await api(on.app, s).post(
+      "/api/billing/checkout",
+      { plan: "pro", renewalConfirmed: true, successUrl: "https://evil.example/ok", cancelUrl: "https://evil.example/no", returnUrl: "https://evil.example/back" },
+      { headers: { origin: "https://evil.example", referer: "https://evil.example/x", "x-forwarded-host": "evil.example" } },
+    );
+    expect(res.statusCode).toBe(200);
+    const { url } = res.json();
+    expect(new URL(url).hostname).toBe("fake-billing.invalid");
+    expect(provider.checkouts).toEqual([{ userId: s.user.id, email: s.user.email, plan: "pro", successUrl: "https://binhi.test/account?billing=success", cancelUrl: "https://binhi.test/account?billing=cancelled" }]);
+    expect(JSON.stringify(provider.checkouts)).not.toContain("evil");
+  });
+
+  it("refuses a plan that cannot be bought: 400 and the provider is not called", async () => {
+    const s = await sessionFor(on);
+    for (const plan of ["free", "legacy", "enterprise", "", 5, null]) {
+      const res = await api(on.app, s).post("/api/billing/checkout", { plan, renewalConfirmed: true });
+      expect(res.statusCode, String(plan)).toBe(400);
+    }
+    expect((await api(on.app, s).post("/api/billing/checkout", { renewalConfirmed: true })).statusCode).toBe(400);
+    expect(provider.checkouts).toHaveLength(0);
+  });
+
+  it("refuses without the renewal confirmation: 400 RENEWAL_NOT_CONFIRMED, only a real true counts, the provider is not called", async () => {
+    const s = await sessionFor(on);
+    for (const body of [{ plan: "plus" }, { plan: "plus", renewalConfirmed: false }, { plan: "plus", renewalConfirmed: "true" }, { plan: "plus", renewalConfirmed: 1 }, { plan: "plus", renewalConfirmed: null }]) {
+      const res = await api(on.app, s).post("/api/billing/checkout", body);
+      expect(res.statusCode, JSON.stringify(body)).toBe(400);
+      expect(res.json().error.code).toBe("RENEWAL_NOT_CONFIRMED");
+    }
+    expect(provider.checkouts).toHaveLength(0);
+  });
+
+  it("starts nothing for a browser that never ticked the box: no subscription row, no provider call", async () => {
+    const s = await sessionFor(on);
+    await api(on.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: false });
+    expect(await on.db.select().from(subscriptions)).toHaveLength(0);
+    expect(provider.checkouts).toHaveLength(0);
+  });
+
+  it.each(["price", "currency", "tax", "period"] as const)("refuses with 409 DISCLOSURE_INCOMPLETE while the plan's %s is null, even when the renewal is confirmed, and the provider is not called", async (field) => {
+    const gap = await testApp({ ...billingOn }, { billingProvider: provider, planDisplay: withNull("plus", field), truncate: false });
+    try {
+      const s = await sessionFor(gap);
+      const res = await api(gap.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.code).toBe("DISCLOSURE_INCOMPLETE");
+      // The other plan is complete and still works.
+      expect((await api(gap.app, s).post("/api/billing/checkout", { plan: "pro", renewalConfirmed: true })).statusCode).toBe(200);
+    } finally {
+      await gap.close();
+    }
+    expect(provider.checkouts.map((c) => c.plan)).toEqual(["pro"]);
+  });
+
+  it("refuses every plan with 409 DISCLOSURE_INCOMPLETE under the shipped table, whose fields are all null", async () => {
+    const shipped = await testApp({ ...billingOn }, { billingProvider: provider, truncate: false });
+    try {
+      const s = await sessionFor(shipped);
+      for (const plan of ["plus", "pro"]) {
+        const res = await api(shipped.app, s).post("/api/billing/checkout", { plan, renewalConfirmed: true });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().error.code).toBe("DISCLOSURE_INCOMPLETE");
+      }
+      expect(PLAN_DISPLAY.plus.price).toBeNull();
+    } finally {
+      await shipped.close();
+    }
+    expect(provider.checkouts).toHaveLength(0);
+  });
+
+  it("says plainly that the provider is not working, without echoing its error, and charges nothing", async () => {
+    const broken = await testApp({ ...billingOn }, { billingProvider: new BrokenProvider(), planDisplay: COMPLETE, truncate: false, logStream: logs.stream });
+    try {
+      const s = await sessionFor(broken);
+      const res = await api(broken.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
+      expect(res.statusCode).toBe(502);
+      expect(res.json().error.code).toBe("BILLING_FAILED");
+      expect(res.body).not.toContain(MARKER);
+      expect(res.json().error.message).toMatch(/Nothing was charged/);
+      expect(await broken.db.select().from(subscriptions)).toHaveLength(0);
+    } finally {
+      await broken.close();
+    }
+    expect(logs.text()).not.toContain(MARKER);
+  });
+
+  it("never sends the page to an address that is not https", async () => {
+    const odd = await testApp({ ...billingOn }, { billingProvider: new UnsafeProvider(), planDisplay: COMPLETE, truncate: false });
+    try {
+      const s = await sessionFor(odd);
+      const res = await api(odd.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
+      expect(res.statusCode).toBe(502);
+      expect(res.body).not.toContain("javascript");
+    } finally {
+      await odd.close();
+    }
+  });
+
+  it("opens the provider's portal for the account's own customer, with a return address from the configured URL", async () => {
+    const s = await sessionFor(on);
+    const other = await sessionFor(on);
+    const svc = on.services.billing;
+    await svc.applyEvent(fake.event("subscription.updated", { userId: s.user.id, providerCustomerId: "cus_mine" }));
+    await svc.applyEvent(fake.event("subscription.updated", { userId: other.user.id, providerCustomerId: "cus_other" }));
+    const res = await api(on.app, s).post("/api/billing/portal", { customerId: "cus_other", returnUrl: "https://evil.example" }, { headers: { origin: "https://evil.example" } });
+    expect(res.statusCode).toBe(200);
+    expect(new URL(res.json().url).hostname).toBe("fake-billing.invalid");
+    expect(provider.portals).toEqual([{ customerId: "cus_mine", returnUrl: "https://binhi.test/account" }]);
+  });
+
+  it("answers 409 NO_SUBSCRIPTION to the portal for an account with none, and does not call the provider", async () => {
+    const s = await sessionFor(on);
+    const res = await api(on.app, s).post("/api/billing/portal", {});
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("NO_SUBSCRIPTION");
+    expect(provider.portals).toHaveLength(0);
+  });
+
+  it("says plainly that the provider is not working when the portal fails", async () => {
+    const broken = await testApp({ ...billingOn }, { billingProvider: new BrokenProvider(), planDisplay: COMPLETE, truncate: false });
+    try {
+      const s = await sessionFor(broken);
+      await broken.services.billing.applyEvent(fake.event("subscription.updated", { userId: s.user.id }));
+      const res = await api(broken.app, s).post("/api/billing/portal", {});
+      expect(res.statusCode).toBe(502);
+      expect(res.json().error.code).toBe("BILLING_FAILED");
+      expect(res.body).not.toContain(MARKER);
+    } finally {
+      await broken.close();
+    }
+  });
+
+  it("changes no plan when the browser returns from checkout: only a verified webhook does", async () => {
+    const s = await sessionFor(on);
+    const plan = async () => (await api(on.app, s).get("/api/account/plan")).json().plan;
+    expect(await plan()).toBe("free");
+    const checkout = await api(on.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
+    expect(checkout.statusCode).toBe(200);
+    // The browser comes back by the success address the server gave the provider, signed in, as the person would.
+    const success = new URL(provider.checkouts[0]!.successUrl);
+    const back = await on.app.inject({ method: "GET", url: success.pathname + success.search, headers: { cookie: s.cookie } });
+    expect([200, 404]).toContain(back.statusCode); // the page itself is the client app; no server route behind it exists
+    for (const url of ["/api/billing/success", "/api/billing/return", "/api/billing/checkout?status=success"]) {
+      expect((await api(on.app, s).get(url)).statusCode, url).toBe(404);
+    }
+    expect(await plan()).toBe("free");
+    expect(await on.db.select().from(subscriptions)).toHaveLength(0);
+    expect(await on.db.select().from(billingEvents)).toHaveLength(0);
+    // A webhook with the wrong secret changes nothing either.
+    const forged = fake.emit("subscription.updated", { userId: s.user.id }, { secret: "not-the-provider-secret-at-all-0000" });
+    expect((await deliver(on, forged)).statusCode).toBe(400);
+    expect(await plan()).toBe("free");
+    // The provider's verified word does.
+    expect((await deliver(on, fake.emit("subscription.updated", { userId: s.user.id, plan: "plus" }))).statusCode).toBe(200);
+    expect(await plan()).toBe("plus");
+  });
+
+  it("writes the subscription table from one place only: the billing service", () => {
+    const root = path.resolve(__dirname, "..", "..", "src");
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const full = path.join(dir, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (/\.(ts|tsx)$/.test(name)) files.push(full);
+      }
+    };
+    walk(root);
+    const writes = (text: string) => /\b(?:insert|update|delete)\(\s*subscriptions\s*\)/.test(text) || /\b(?:insert into|update|delete from)\s+binhi_subscriptions\b/i.test(text);
+    const writers = files.filter((f) => writes(readFileSync(f, "utf8")));
+    expect(writers.map((f) => path.relative(root, f).split(path.sep).join("/"))).toEqual(["server/billing/service.ts"]);
+  });
+
+  it("keeps the email out of every log line", async () => {
+    const s = await sessionFor(on);
+    await api(on.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
+    await api(on.app, s).post("/api/billing/portal", {});
+    expect(logs.text()).not.toContain(s.user.email);
+  });
+});
+
+describe("the webhook", () => {
+  let hook: BinhiApp;
+  let provider: FakeProvider;
+  const logs = logCapture();
+  beforeAll(async () => {
+    provider = new FakeProvider();
+    hook = await testApp({ ...billingOn }, { billingProvider: provider, logStream: logs.stream });
+    b = hook; // the helpers at the top of this file read the app through b
+  });
+  afterAll(async () => hook.close());
+  beforeEach(async () => {
+    await hook.sql`truncate binhi_subscriptions, binhi_billing_events`;
+  });
+  const count = async () => ({ events: (await hook.db.select().from(billingEvents)).length, subs: (await hook.db.select().from(subscriptions)).length });
+
+  it("applies a signed event with no session and no CSRF header, and answers 200 with the outcome", async () => {
+    const s = await sessionFor(hook);
+    const res = await deliver(hook, provider.emit("subscription.updated", { userId: s.user.id, plan: "pro" }));
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ results: ["applied"] });
+    expect(await rowFor(s.user.id)).toMatchObject({ plan: "pro", status: "active" });
+  });
+
+  it("answers 200 for a duplicate, a stale event and an unknown user, and changes nothing more", async () => {
+    const s = await sessionFor(hook);
+    const newer = provider.emit("subscription.updated", { userId: s.user.id, occurredAt: T(10) });
+    expect((await deliver(hook, newer)).json()).toEqual({ results: ["applied"] });
+    const after = await rowFor(s.user.id);
+    const again = await deliver(hook, newer);
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toEqual({ results: ["duplicate"] });
+    const stale = await deliver(hook, provider.emit("subscription.canceled", { userId: s.user.id, occurredAt: T(5) }));
+    expect(stale.statusCode).toBe(200);
+    expect(stale.json()).toEqual({ results: ["stale"] });
+    const unknown = await deliver(hook, provider.emit("subscription.updated", { userId: "usr_nobody_here" }));
+    expect(unknown.statusCode).toBe(200);
+    expect(unknown.json()).toEqual({ results: ["unknown_user"] });
+    expect(await rowFor(s.user.id)).toEqual(after);
+    expect((await count()).subs).toBe(1);
+  });
+
+  it("answers 200 and changes no row for an event that arrives after the account was deleted", async () => {
+    const s = await sessionFor(hook);
+    await deliver(hook, provider.emit("subscription.updated", { userId: s.user.id, plan: "pro" }));
+    const before = await rowFor(s.user.id);
+    // Delete through the real route, as the person would, with an account that has a password.
+    const made = await hook.app.inject({ method: "POST", url: "/api/auth/signup", headers: { "x-binhi-request": "editor" }, payload: { email: "deleter@example.com", password: "correct horse battery", displayName: "D" } });
+    expect(made.statusCode).toBe(200);
+    const deleter = { id: made.json().user.id as string, cookie: `${made.cookies[0]!.name}=${made.cookies[0]!.value}` };
+    await deliver(hook, provider.emit("subscription.updated", { userId: deleter.id, plan: "plus" }));
+    const row = await rowFor(deleter.id);
+    expect((await hook.app.inject({ method: "DELETE", url: "/api/auth/account", headers: { "x-binhi-request": "editor", cookie: deleter.cookie }, payload: { password: "correct horse battery" } })).statusCode).toBe(200);
+    for (const type of ["payment.failed", "subscription.canceled", "subscription.updated"] as const) {
+      const res = await deliver(hook, provider.emit(type, { userId: deleter.id }));
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ results: ["unknown_user"] });
+    }
+    expect(await rowFor(deleter.id)).toEqual(row);
+    expect(await rowFor(s.user.id)).toEqual(before);
+  });
+
+  it("handles several events in one delivery, in order, answering each", async () => {
+    const s = await sessionFor(hook);
+    const a = provider.event("subscription.updated", { userId: s.user.id, occurredAt: T(1), plan: "plus" });
+    const b2 = provider.event("payment.failed", { userId: s.user.id, occurredAt: T(2) });
+    const c = provider.event("payment.failed", { userId: s.user.id, occurredAt: T(0) });
+    const res = await deliver(hook, provider.signedBody([a, b2, c, a]));
+    expect(res.json()).toEqual({ results: ["applied", "applied", "stale", "duplicate"] });
+    expect(await rowFor(s.user.id)).toMatchObject({ status: "past_due" });
+  });
+
+  it("answers 400 to a bad signature and stores nothing", async () => {
+    const s = await sessionFor(hook);
+    const good = provider.emit("subscription.updated", { userId: s.user.id });
+    const attempts = [
+      { body: good.body.replace(s.user.id, "usr_other"), headers: good.headers },
+      { body: good.body, headers: {} },
+      { body: good.body, headers: { "x-fake-signature": `t=1,v1=${"0".repeat(64)}` } },
+      provider.emit("subscription.updated", { userId: s.user.id }, { secret: "wrong-secret-wrong-secret-wrong-0000" }),
+      provider.emit("subscription.updated", { userId: s.user.id }, { timestamp: Date.now() - 3_600_000 }),
+    ];
+    for (const a of attempts) {
+      const res = await deliver(hook, a);
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe("BAD_SIGNATURE");
+    }
+    expect(await count()).toEqual({ events: 0, subs: 0 });
+  });
+
+  it("answers 400 to a signed body that is not in the expected shape, and stores nothing", async () => {
+    const bad = '{"events":[{"id":"x"}]}';
+    const res = await deliver(hook, { body: bad, headers: provider.sign(bad) });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("BAD_PAYLOAD");
+    expect(await count()).toEqual({ events: 0, subs: 0 });
+  });
+
+  it("hands the provider the exact raw body, byte for byte, whatever its content type", async () => {
+    const seen: string[] = [];
+    const spy = new (class extends FakeProvider {
+      override parseWebhook(raw: string, headers: Record<string, string | undefined>) {
+        seen.push(raw);
+        return super.parseWebhook(raw, headers);
+      }
+    })();
+    const app2 = await testApp({ ...billingOn }, { billingProvider: spy, truncate: false });
+    try {
+      const body = `{ "events" :   [ ]  } \n  é`; // odd spacing and non-ASCII: a re-serialised body would differ
+      for (const type of ["application/json", "text/plain", "application/octet-stream", "application/x-www-form-urlencoded"]) {
+        await app2.app.inject({ method: "POST", url: "/api/billing/webhook", headers: { "content-type": type, ...spy.sign(body) }, payload: body });
+      }
+      expect(seen).toEqual([body, body, body, body]);
+    } finally {
+      await app2.close();
+    }
+  });
+
+  it("is the only route with a raw body: every other route parses JSON as before", async () => {
+    const s = await sessionFor(hook);
+    // The sibling billing route parses JSON, and a broken JSON body is an ordinary Fastify 400 there, never a signature error.
+    const parsed = await api(hook.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
+    expect(parsed.json().error.code).toBe("DISCLOSURE_INCOMPLETE");
+    const broken = await hook.app.inject({ method: "POST", url: "/api/billing/checkout", headers: { "x-binhi-request": "editor", cookie: s.cookie, "content-type": "application/json" }, payload: "{ not json" });
+    expect(broken.statusCode).toBe(400);
+    expect(broken.json().error.code).not.toBe("BAD_SIGNATURE");
+    expect(broken.json().error.code).not.toBe("BAD_PAYLOAD");
+    // Other routes still refuse media types they never accepted (the webhook's catch-all did not leak out).
+    const text = await hook.app.inject({ method: "POST", url: "/api/auth/login", headers: { "x-binhi-request": "editor", "content-type": "application/xml" }, payload: "<a/>" });
+    expect(text.statusCode).toBe(415);
+    const textSites = await hook.app.inject({ method: "POST", url: "/api/sites", headers: { "x-binhi-request": "editor", cookie: s.cookie, "content-type": "application/xml" }, payload: "<a/>" });
+    expect(textSites.statusCode).toBe(415);
+    // JSON on an unrelated route is still parsed into an object.
+    const login = await api(hook.app, null).post("/api/auth/login", { email: "nobody@example.com", password: "wrong password here" });
+    expect(login.statusCode).toBe(401);
+    const site = await api(hook.app, s).post("/api/sites", { name: "Still JSON", templateId: "blank" });
+    expect(site.statusCode).toBe(200);
+    expect(site.json().site.name).toBe("Still JSON");
+    // The webhook, by contrast, takes the same body as raw bytes (and then fails the signature, not the media type).
+    const hookText = await hook.app.inject({ method: "POST", url: "/api/billing/webhook", headers: { "content-type": "application/xml" }, payload: "<a/>" });
+    expect(hookText.statusCode).toBe(400);
+    expect(hookText.json().error.code).toBe("BAD_SIGNATURE");
+  });
+
+  it("exempts only that exact path from the CSRF header: every other POST still needs it", async () => {
+    const s = await sessionFor(hook);
+    for (const url of ["/api/billing/checkout", "/api/billing/portal", "/api/sites", "/api/auth/login", "/api/auth/logout", "/api/ai/drafts", "/api/projects", "/api/billing/webhook/", "/api/billing/webhook/extra", "/api/billing/webhooks", "/api/billing/webhook2"]) {
+      const res = await hook.app.inject({ method: "POST", url, headers: { cookie: s.cookie, "content-type": "application/json" }, payload: "{}" });
+      expect(res.statusCode, url).toBe(403);
+      expect(res.json().error.message, url).toBe("Missing request header");
+    }
+    // Other methods on the webhook path are not routes at all.
+    for (const method of ["GET", "PUT", "DELETE"] as const) {
+      expect((await hook.app.inject({ method, url: "/api/billing/webhook", headers: { "x-binhi-request": "editor" } })).statusCode, method).toBe(404);
+    }
+    // PUT and DELETE elsewhere still need the header, as before.
+    expect((await hook.app.inject({ method: "DELETE", url: "/api/auth/account", headers: { cookie: s.cookie } })).statusCode).toBe(403);
+  });
+
+  it("refuses a body over the size limit with 413 and stores nothing", async () => {
+    const big = "a".repeat(WEBHOOK_MAX_BYTES + 1);
+    const res = await hook.app.inject({ method: "POST", url: "/api/billing/webhook", headers: { "content-type": "application/json", ...provider.sign(big) }, payload: big });
+    expect(res.statusCode).toBe(413);
+    // A body just under the limit is read (and fails its shape, not its size).
+    const ok = "a".repeat(WEBHOOK_MAX_BYTES);
+    const near = await hook.app.inject({ method: "POST", url: "/api/billing/webhook", headers: { "content-type": "application/json", ...provider.sign(ok) }, payload: ok });
+    expect(near.statusCode).toBe(400);
+    expect(near.json().error.code).toBe("BAD_PAYLOAD");
+    expect(await count()).toEqual({ events: 0, subs: 0 });
+  });
+
+  it("never writes the raw body, a signature, the secret or an email to a log line or a response", async () => {
+    const s = await sessionFor(hook);
+    const body = provider.signedBody([provider.event("subscription.updated", { userId: s.user.id, providerCustomerId: `cus_${MARKER}`, providerSubscriptionId: `sub_${MARKER}` })]);
+    const sig = body.headers["x-fake-signature"]!;
+    const good = await deliver(hook, body);
+    const bad = await deliver(hook, { body: body.body.replace("subscription.updated", "payment.failed"), headers: body.headers });
+    const text = await hook.app.inject({ method: "POST", url: "/api/billing/webhook", headers: { "content-type": "text/plain", "x-fake-signature": `t=1,v1=${MARKER}` }, payload: MARKER });
+    for (const res of [good, bad, text]) {
+      expect(res.body).not.toContain(MARKER);
+      expect(res.body).not.toContain(s.user.id);
+      expect(res.body).not.toContain(sig);
+    }
+    const log = logs.text();
+    expect(log).toMatch(/billing webhook/);
+    for (const secret of [MARKER, body.body, sig, sig.split("v1=")[1]!, FAKE_SECRET, s.user.email, s.user.id]) expect(log).not.toContain(secret);
+    expect(JSON.stringify(await hook.sql`select * from binhi_billing_events`)).not.toContain(MARKER);
+  });
+
+  it("is rate limited: past the limit the answer is 429 and nothing more is read or stored", async () => {
+    const limited = await testApp({ ...billingOn }, { billingProvider: provider, truncate: false });
+    try {
+      const bad = { body: "{}", headers: {} };
+      const codes: number[] = [];
+      for (let i = 0; i < WEBHOOK_LIMIT + 5; i++) codes.push((await deliver(limited, bad)).statusCode);
+      expect(codes.slice(0, WEBHOOK_LIMIT).every((c) => c === 400)).toBe(true);
+      expect(codes.slice(WEBHOOK_LIMIT)).toEqual([429, 429, 429, 429, 429]);
+      // Even a correctly signed event is held back once the limit is reached.
+      const s = await sessionFor(limited);
+      const held = await deliver(limited, provider.emit("subscription.updated", { userId: s.user.id }));
+      expect(held.statusCode).toBe(429);
+      expect(await limited.db.select().from(subscriptions)).toHaveLength(0);
+    } finally {
+      await limited.close();
+    }
   });
 });

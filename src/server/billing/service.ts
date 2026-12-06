@@ -42,6 +42,11 @@ export class BillingService {
     return this.provider !== null;
   }
 
+  /** Checks the signature against the exact raw body and returns the events in it. Throws BadSignature or BadPayload. */
+  parseWebhook(rawBody: string, headers: Record<string, string | undefined>): NormalizedEvent[] {
+    return this.need().parseWebhook(rawBody, headers);
+  }
+
   async applyEvent(e: NormalizedEvent): Promise<ApplyResult> {
     return this.db.transaction(async (tx) => {
       const eventId = newId("bev");

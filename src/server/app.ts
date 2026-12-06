@@ -30,7 +30,11 @@ import { registerCreativeRoutes } from "./creative/routes.js";
 import { TemplateLibraryService } from "./templates/library.js";
 import { registerTemplateLibraryRoutes } from "./templates/routes.js";
 import { EntitlementService } from "./billing/entitlements.js";
-import { registerBillingRoutes } from "./billing/routes.js";
+import { registerBillingRoutes, WEBHOOK_LIMIT, WEBHOOK_WINDOW_MS } from "./billing/routes.js";
+import { BillingService } from "./billing/service.js";
+import { FakeProvider } from "./billing/fake.js";
+import type { BillingProvider } from "./billing/provider.js";
+import { PLAN_DISPLAY, type PlanDisplayTable } from "../core/plans.js";
 import { AiUsageService } from "./ai/usage.js";
 import { registerAiRoutes } from "./ai/routes.js";
 import { SocialAuth, GRANT_COOKIE, bindingCookie, callbackPath } from "./auth/social.js";
@@ -59,13 +63,17 @@ export interface AppDeps {
   /** Test seams for AI drafting: the whole-request limit (default 70 s) and the fetch used for OpenAI. */
   aiRequestTimeoutMs?: number;
   aiFetchImpl?: typeof fetch;
+  /** Test seam: the billing provider. Production never sets this: it is built from BINHI_BILLING_PROVIDER (only "fake", refused in production). */
+  billingProvider?: BillingProvider | null;
+  /** Test seam: the "Before you pay" values. Production never sets this: it is PLAN_DISPLAY, whose fields are all null. */
+  planDisplay?: PlanDisplayTable;
 }
 
 export interface BinhiApp {
   app: FastifyInstance;
   db: Db;
   sql: Sql;
-  services: { sites: SiteService; assets: AssetService; sessions: SessionService; publish: PublishService; library: LibraryService; projects: ProjectService; brandKits: BrandKitService; templateLibrary: TemplateLibraryService; entitlements: EntitlementService };
+  services: { sites: SiteService; assets: AssetService; sessions: SessionService; publish: PublishService; library: LibraryService; projects: ProjectService; brandKits: BrandKitService; templateLibrary: TemplateLibraryService; entitlements: EntitlementService; billing: BillingService };
   close(): Promise<void>;
 }
 
@@ -81,6 +89,9 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
 
   const sessionsSvc = new SessionService(db, config.sessionSecret);
   const entitlementSvc = new EntitlementService(db, config);
+  // The provider exists whenever one is configured, even with billing switched off, so deleting an account can still
+  // cancel a subscription made while it was on.
+  const billingSvc = new BillingService(db, deps.billingProvider !== undefined ? deps.billingProvider : config.billingProvider === "fake" ? new FakeProvider() : null);
   const siteSvc = new SiteService(db, entitlementSvc);
   const assetSvc = new AssetService(db, storage, config.maxUploadBytes, entitlementSvc);
   const publishSvc = new PublishService(db, new LocalPublishingAdapter(db), { publicUrl: config.publicUrl, verifyBaseUrl: config.verifyBaseUrl, fetchImpl: deps.fetchImpl ?? fetch });
@@ -111,6 +122,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   const authLimiter = new RateLimiter(20, 10 * 60 * 1000);
   const apiLimiter = new RateLimiter(600, 60 * 1000);
   const uploadLimiter = new RateLimiter(60, 10 * 60 * 1000);
+  const webhookLimiter = new RateLimiter(WEBHOOK_LIMIT, WEBHOOK_WINDOW_MS);
 
   app.decorateRequest("user", null);
   app.decorateRequest("sessionToken", undefined);
@@ -126,8 +138,12 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
       if (!apiLimiter.check(`api:${req.ip}`)) throw tooMany();
       // CSRF: every state-changing API call must carry the editor header; browsers
       // never add custom headers to cross-site form posts or simple requests.
-      const appleCallback = req.method === "POST" && (req.routeOptions.config as { appleOAuthCallback?: boolean }).appleOAuthCallback === true;
-      if (req.method !== "GET" && req.method !== "HEAD" && !appleCallback && req.headers["x-binhi-request"] !== "editor") {
+      // Two routes are exempt, each by a flag on its own route: Apple's sign-in callback, and the billing provider's webhook
+      // (a provider cannot send our header; its body is checked by signature instead).
+      const routeConfig = req.routeOptions.config as { appleOAuthCallback?: boolean; billingWebhook?: boolean };
+      const appleCallback = req.method === "POST" && routeConfig.appleOAuthCallback === true;
+      const billingWebhook = req.method === "POST" && routeConfig.billingWebhook === true;
+      if (req.method !== "GET" && req.method !== "HEAD" && !appleCallback && !billingWebhook && req.headers["x-binhi-request"] !== "editor") {
         throw forbidden("Missing request header");
       }
       const resolved = await sessionsSvc.resolve(req.sessionToken);
@@ -391,7 +407,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   /* ------------------------------------------------- creative studio (Phase 1) */
   registerCreativeRoutes(app, { requireUser, sites: siteSvc, assets: assetSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc });
   registerTemplateLibraryRoutes(app, { requireUser, library: templateLibrarySvc, previewCsp });
-  registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc });
+  await registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc, billing: billingSvc, config, display: deps.planDisplay ?? PLAN_DISPLAY, webhookLimiter, log: (m) => app.log.info(m) });
   registerAiRoutes(app, { requireUser, config, entitlements: entitlementSvc, projects: projectSvc, usage: new AiUsageService(db), log: (m) => app.log.info(m), fetchImpl: deps.aiFetchImpl, requestTimeoutMs: deps.aiRequestTimeoutMs });
 
   /* ------------------------------------------------------------- client SPA */
@@ -412,7 +428,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
     app,
     db,
     sql,
-    services: { sites: siteSvc, assets: assetSvc, sessions: sessionsSvc, publish: publishSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc, templateLibrary: templateLibrarySvc, entitlements: entitlementSvc },
+    services: { sites: siteSvc, assets: assetSvc, sessions: sessionsSvc, publish: publishSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc, templateLibrary: templateLibrarySvc, entitlements: entitlementSvc, billing: billingSvc },
     async close() {
       await app.close();
       if (created) await created.sql.end();
