@@ -31,6 +31,8 @@ import { TemplateLibraryService } from "./templates/library.js";
 import { registerTemplateLibraryRoutes } from "./templates/routes.js";
 import { EntitlementService } from "./billing/entitlements.js";
 import { registerBillingRoutes } from "./billing/routes.js";
+import { AiUsageService } from "./ai/usage.js";
+import { registerAiRoutes } from "./ai/routes.js";
 import { SocialAuth, GRANT_COOKIE, bindingCookie, callbackPath } from "./auth/social.js";
 import { registerSocialRoutes } from "./auth/routes.js";
 
@@ -52,6 +54,11 @@ export interface AppDeps {
   /** Test seam: replace the shipped template catalog. Production never sets this. */
   templates?: { catalog?: readonly unknown[]; designs?: Readonly<Record<string, unknown>>; collections?: import("./templates/library.js").LibraryDeps["collections"] };
   oidcFetchImpl?: typeof fetch;
+  /** Test seam: send the server log here (on in any environment). Production logs to stdout as before. */
+  logStream?: NodeJS.WritableStream;
+  /** Test seams for AI drafting: the whole-request limit (default 70 s) and the fetch used for OpenAI. */
+  aiRequestTimeoutMs?: number;
+  aiFetchImpl?: typeof fetch;
 }
 
 export interface BinhiApp {
@@ -81,7 +88,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   const projectSvc = new ProjectService(db, librarySvc, entitlementSvc);
   const brandKitSvc = new BrandKitService(db, librarySvc);
 
-  const app = Fastify({ logger: config.env !== "test", bodyLimit: 6 * 1024 * 1024, trustProxy: true, disableRequestLogging: true });
+  const app = Fastify({ logger: deps.logStream ? { stream: deps.logStream, level: "info" } : config.env !== "test", bodyLimit: 6 * 1024 * 1024, trustProxy: true, disableRequestLogging: true });
   const templateLibrarySvc = new TemplateLibraryService({ db, projects: projectSvc, sites: siteSvc, brandKits: brandKitSvc, ...deps.templates, log: (m) => app.log.warn(m) });
   await app.register(cookie);
 
@@ -385,6 +392,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   registerCreativeRoutes(app, { requireUser, sites: siteSvc, assets: assetSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc });
   registerTemplateLibraryRoutes(app, { requireUser, library: templateLibrarySvc, previewCsp });
   registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc });
+  registerAiRoutes(app, { requireUser, config, entitlements: entitlementSvc, projects: projectSvc, usage: new AiUsageService(db), log: (m) => app.log.info(m), fetchImpl: deps.aiFetchImpl, requestTimeoutMs: deps.aiRequestTimeoutMs });
 
   /* ------------------------------------------------------------- client SPA */
   // Built client: dist/client next to dist/server, or (when running from source) ../../dist/client.
