@@ -220,7 +220,6 @@ export interface LegalSettings {
   complaintsAddress: string | null;
 }
 
-/** "Export my data": the file the browser saves, with the name the server gave it. */
 /** One legal page as the server sends it (GET /api/legal/:slug), only while the legal pages are published. */
 export interface LegalDocumentText {
   slug: string;
@@ -228,6 +227,7 @@ export interface LegalDocumentText {
   markdown: string;
 }
 
+/** "Export my data": the file the browser saves, with the name the server gave it. */
 export interface DataExportFile {
   blob: Blob;
   filename: string;
