@@ -29,6 +29,21 @@ const dailyCap = (fallback: number) =>
       return Number(t);
     });
 
+/**
+ * The billing provider's name. Only "fake" exists (tests and local development), and it is refused in production
+ * below. Empty means none. Anything else is an error, so a typo or an unbuilt provider cannot be picked by accident.
+ */
+const billingProvider = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    const t = (v ?? "").trim().toLowerCase();
+    if (t === "") return null;
+    if (t === "fake") return "fake" as const;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'must be "fake" (no other provider exists yet) or empty' });
+    return z.NEVER;
+  });
+
 const Env = z.object({
   BINHI_DATABASE_URL: z.string().min(1, "BINHI_DATABASE_URL (or DATABASE_URL) is required"),
   BINHI_SESSION_SECRET: z.string().min(16, "BINHI_SESSION_SECRET must be at least 16 characters"),
@@ -79,7 +94,17 @@ const Env = z.object({
   BINHI_AI_FREE_DAILY: dailyCap(100),
   /** Drafts per UTC day shared by every Plus and Pro account. */
   BINHI_AI_PAID_DAILY: dailyCap(300),
+  /** Checkout, the billing portal and the webhook. Ships off. */
+  BINHI_BILLING_ENABLED: strictFlag,
+  BINHI_BILLING_PROVIDER: billingProvider,
 }).superRefine((e, ctx) => {
+  // The same production test as the AI settings: resolveHostDefaults has already turned REPLIT_DEPLOYMENT into NODE_ENV=production.
+  if (e.BINHI_BILLING_PROVIDER === "fake" && e.NODE_ENV === "production") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_BILLING_PROVIDER"], message: 'the "fake" provider is for tests and local development and is refused in production' });
+  }
+  if (e.BINHI_BILLING_ENABLED && !e.BINHI_BILLING_PROVIDER) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_BILLING_PROVIDER"], message: 'is required when BINHI_BILLING_ENABLED is true (the only provider that exists is "fake", which is refused in production)' });
+  }
   if (e.BINHI_AI_ENABLED && (e.BINHI_OPENAI_API_KEY ?? "").trim().length < 20) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["BINHI_OPENAI_API_KEY"], message: "is required when BINHI_AI_ENABLED is true (at least 20 characters)" });
   }
@@ -131,6 +156,10 @@ export type Config = {
   aiPaidDaily?: number;
   /** Where drafts are sent: OpenAI, or a loopback test fake outside production. */
   aiEndpoint?: string;
+  /** Checkout, portal and webhook (Task 6). Optional so a Config built by hand (the desktop's) keeps compiling; absent means off. */
+  billingEnabled?: boolean;
+  /** The configured provider, whether or not billing is on, so an account deletion can still cancel a subscription made while it was on. */
+  billingProvider?: "fake" | null;
 };
 
 /**
@@ -194,5 +223,7 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): Config {
     aiFreeDaily: e.BINHI_AI_FREE_DAILY,
     aiPaidDaily: e.BINHI_AI_PAID_DAILY,
     aiEndpoint: resolveEndpoint(env, e.NODE_ENV === "production"),
+    billingEnabled: e.BINHI_BILLING_ENABLED,
+    billingProvider: e.BINHI_BILLING_PROVIDER,
   };
 }

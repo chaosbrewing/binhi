@@ -191,3 +191,57 @@ describe("AI drafting settings (Task 5)", () => {
     expect(production.aiEndpoint).toBe("https://api.openai.com/v1/responses");
   });
 });
+
+describe("billing settings (Task 6)", () => {
+  const base = {
+    BINHI_DATABASE_URL: "postgres://example.invalid/binhi",
+    BINHI_SESSION_SECRET: "test-secret-test-secret-test-secret",
+    BINHI_PUBLIC_URL: "https://binhi.test",
+    NODE_ENV: "test",
+  };
+
+  it("ships off, with no provider", () => {
+    const config = loadConfig(base);
+    expect(config.billingEnabled).toBe(false);
+    expect(config.billingProvider).toBeNull();
+  });
+
+  it("accepts only a clear yes or no for the switch", () => {
+    for (const bad of ["yes", "on", "enabled", "2", "TRUE!"]) {
+      expect(() => loadConfig({ ...base, BINHI_BILLING_ENABLED: bad, BINHI_BILLING_PROVIDER: "fake" }), bad).toThrow(/BINHI configuration error.*BINHI_BILLING_ENABLED/);
+    }
+    for (const off of ["", "false", "0", " FALSE "]) expect(loadConfig({ ...base, BINHI_BILLING_ENABLED: off }).billingEnabled, off).toBe(false);
+    for (const on of ["true", "1", " True "]) expect(loadConfig({ ...base, BINHI_BILLING_ENABLED: on, BINHI_BILLING_PROVIDER: "fake" }).billingEnabled, on).toBe(true);
+  });
+
+  it("accepts the fake provider outside production and nothing else", () => {
+    expect(loadConfig({ ...base, BINHI_BILLING_PROVIDER: "fake" }).billingProvider).toBe("fake");
+    expect(loadConfig({ ...base, BINHI_BILLING_PROVIDER: " Fake " }).billingProvider).toBe("fake");
+    expect(loadConfig({ ...base, BINHI_BILLING_PROVIDER: "" }).billingProvider).toBeNull();
+    for (const bad of ["stripe", "paddle", "fake2", "real", "none"]) {
+      expect(() => loadConfig({ ...base, BINHI_BILLING_PROVIDER: bad }), bad).toThrow(/BINHI configuration error.*BINHI_BILLING_PROVIDER/);
+    }
+  });
+
+  it("refuses to start with billing on and no usable provider", () => {
+    expect(() => loadConfig({ ...base, BINHI_BILLING_ENABLED: "true" })).toThrow(/BINHI configuration error.*BINHI_BILLING_PROVIDER/);
+    expect(() => loadConfig({ ...base, BINHI_BILLING_ENABLED: "1", BINHI_BILLING_PROVIDER: "  " })).toThrow(/BINHI_BILLING_PROVIDER/);
+  });
+
+  it("refuses the fake provider in production, however production is detected, with billing on or off", () => {
+    const production = { ...base, NODE_ENV: "production", BINHI_BILLING_PROVIDER: "fake" };
+    expect(() => loadConfig(production)).toThrow(/BINHI configuration error.*BINHI_BILLING_PROVIDER.*production/);
+    expect(() => loadConfig({ ...production, BINHI_BILLING_ENABLED: "true" })).toThrow(/BINHI_BILLING_PROVIDER.*production/);
+    // A Replit deployment counts as production even when NODE_ENV says otherwise.
+    expect(() => loadConfig({ ...base, REPLIT_DEPLOYMENT: "1", BINHI_BILLING_PROVIDER: "fake" })).toThrow(/BINHI_BILLING_PROVIDER.*production/);
+    expect(() => loadConfig({ ...base, NODE_ENV: "development", REPLIT_DEPLOYMENT: "1", BINHI_BILLING_PROVIDER: "fake", BINHI_BILLING_ENABLED: "true" })).toThrow(/production/);
+  });
+
+  it("therefore cannot be turned on in production at all until a real provider exists", () => {
+    // No provider name other than fake is accepted, and fake is refused in production, so every way of enabling billing there is a startup error.
+    for (const provider of ["", "fake", "stripe"]) {
+      expect(() => loadConfig({ ...base, NODE_ENV: "production", BINHI_BILLING_ENABLED: "true", BINHI_BILLING_PROVIDER: provider }), provider).toThrow(/BINHI configuration error/);
+    }
+    expect(loadConfig({ ...base, NODE_ENV: "production" }).billingEnabled).toBe(false);
+  });
+});
