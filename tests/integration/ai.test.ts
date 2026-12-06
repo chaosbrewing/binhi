@@ -11,7 +11,10 @@ import { createDb } from "../../src/server/db/client.js";
 import { aiUsage, projects, users } from "../../src/server/db/schema.js";
 import { newId } from "../../src/core/ids.js";
 import { SESSION_COOKIE } from "../../src/server/auth/session.js";
-import { AiUsageService, utcDay, type AiGroup } from "../../src/server/ai/usage.js";
+import { AiUsageService, RESERVE_LOCK_TIMEOUT_MS, utcDay, type AiGroup } from "../../src/server/ai/usage.js";
+import postgres from "postgres";
+import { drizzle } from "drizzle-orm/postgres-js";
+import * as schema from "../../src/server/db/schema.js";
 import { DRAFT_NOTICE } from "../../src/core/ai/notice.js";
 import { api, signup as realSignup, TEST_DATABASE_URL, testApp, type Session } from "../helpers.js";
 import { DRAFT_TEXT, DRAFT_TITLE, MARKER_KEY, startFakeOpenAi, type FakeOpenAi } from "../fake-openai.js";
@@ -559,3 +562,237 @@ describe("odd sentences (review focus 4)", () => {
     expect(DRAFT_NOTICE).toBe("Drafted by AI. Check every fact, name, date and price.");
   });
 });
+
+/* ------------------------------------------------ bookkeeping failures and the reservation lock (final review finding 4) */
+
+/** A usage service whose chosen methods throw, as a database hiccup would after OpenAI has been paid. */
+class FailingUsage extends AiUsageService {
+  constructor(db: BinhiApp["db"], private readonly failing: Set<"finish" | "usedToday" | "release">) {
+    super(db);
+  }
+  private boom(): never {
+    const e = new Error(`connection lost MARKER ${SENTENCE}`) as Error & { code: string };
+    e.code = "08006";
+    throw e;
+  }
+  override async finish(...a: Parameters<AiUsageService["finish"]>) {
+    if (this.failing.has("finish")) this.boom();
+    return super.finish(...a);
+  }
+  override async usedToday(...a: Parameters<AiUsageService["usedToday"]>) {
+    if (this.failing.has("usedToday")) this.boom();
+    return super.usedToday(...a);
+  }
+  override async release(...a: Parameters<AiUsageService["release"]>) {
+    if (this.failing.has("release")) this.boom();
+    return super.release(...a);
+  }
+}
+
+describe("AI bookkeeping after the OpenAI call cannot turn a made draft into a 500 (final review finding 4)", () => {
+  let app: BinhiApp;
+  let fake: FakeOpenAi;
+  const logs = logCapture();
+  const failing = new Set<"finish" | "usedToday" | "release">();
+  beforeAll(async () => {
+    fake = await startFakeOpenAi();
+    app = await testApp({ BINHI_AI_ENABLED: "true", BINHI_OPENAI_API_KEY: MARKER_KEY, BINHI_AI_ENDPOINT: fake.endpoint }, { logStream: logs.stream, aiUsage: (db) => new FailingUsage(db, failing) });
+  });
+  afterAll(async () => {
+    await app.close();
+    await fake.close();
+  });
+  beforeEach(async () => {
+    fake.reset();
+    failing.clear();
+    logs.lines.length = 0;
+    await app.sql`truncate binhi_ai_usage`;
+  });
+
+  it.each(["finish", "usedToday", "finish and usedToday"])("answers 201 with the project when %s throws after the draft was made", async (which) => {
+    for (const w of which.split(" and ")) failing.add(w as "finish" | "usedToday");
+    const s = await sessionFor(app);
+    const res = await api(app.app, s).post("/api/ai/drafts", { sentence: SENTENCE });
+    expect(res.statusCode).toBe(201);
+    const body = res.json();
+    expect(body.projectId).toMatch(/^prj_/);
+    expect(typeof body.remaining).toBe("number");
+    expect((await api(app.app, s).get(`/api/projects/${body.projectId}`)).statusCode).toBe(200);
+    // The slot stays counted: the row exists (still "reserved" when finish failed), so the allowance is not handed back.
+    const rows = await app.db.select().from(aiUsage);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.outcome).toBe(failing.has("finish") ? "reserved" : "ok");
+    // Logged by id and code only: never the error's text, the sentence or the key.
+    expect(logs.text()).toMatch(/ai draft aiu_[^:]+: ok, project prj_\w+; recording the outcome failed \(Error 08006\)|ai draft aiu_[^:]+: could not count today's drafts \(Error 08006\)/);
+    expectClean(res.body, [SENTENCE, "connection lost"]);
+    expectClean(logs.text(), [SENTENCE, "connection lost"]);
+  });
+
+  it("keeps the original OpenAI failure when recording it fails too (finish throws after a failed call)", async () => {
+    failing.add("finish");
+    fake.setMode({ kind: "status", status: 500, body: { error: { message: "upstream" } } });
+    const s = await sessionFor(app);
+    const res = await api(app.app, s).post("/api/ai/drafts", { sentence: SENTENCE });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error.code).toBe("AI_FAILED");
+    expect(res.json().error.message).toBe("OpenAI is busy or having trouble. Try again later. Nothing was created.");
+    expect((await app.db.select().from(projects)).filter((p) => p.ownerId === s.user.id)).toHaveLength(0);
+    expect(logs.text()).toMatch(/ai draft aiu_[^:]+: busy; recording the outcome failed \(Error 08006\)/);
+    expectClean(res.body, [SENTENCE, "connection lost"]);
+    expectClean(logs.text(), [SENTENCE, "connection lost"]);
+  });
+});
+
+/** Holds the free group's advisory lock for today in another session until `release` is called. */
+function holdGroupLock() {
+  const holder = createDb(TEST_DATABASE_URL);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let granted!: () => void;
+  const ready = new Promise<void>((r) => (granted = r));
+  const locked = holder.sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(hashtext('binhi_ai_group'), hashtext(${`free:${utcDay(new Date())}`}))`;
+    granted();
+    await held;
+  });
+  return {
+    ready,
+    sql: holder.sql,
+    done: async () => {
+      release();
+      await locked;
+      await holder.sql.end();
+    },
+  };
+}
+
+describe("giving the slot back fails after the browser left before OpenAI was called (final review finding 4)", () => {
+  let live: BinhiApp;
+  let fake: FakeOpenAi;
+  let base: string;
+  const logs = logCapture();
+  beforeAll(async () => {
+    fake = await startFakeOpenAi();
+    live = await testApp({ BINHI_AI_ENABLED: "true", BINHI_OPENAI_API_KEY: MARKER_KEY, BINHI_AI_ENDPOINT: fake.endpoint }, { logStream: logs.stream, aiUsage: (db) => new FailingUsage(db, new Set(["release"])) });
+    await live.app.listen({ port: 0, host: "127.0.0.1" });
+    base = `http://127.0.0.1:${(live.app.server.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => {
+    await live.close();
+    await fake.close();
+  });
+
+  it("keeps the original outcome (cancelled), logs the failed release by code only, and is not a 500", async () => {
+    const s = await sessionFor(live);
+    const lock = holdGroupLock();
+    await lock.ready;
+    try {
+      const abort = new AbortController();
+      const pending = fetch(`${base}/api/ai/drafts`, { method: "POST", headers: { ...H, cookie: s.cookie, "content-type": "application/json" }, body: JSON.stringify({ sentence: SENTENCE }), signal: abort.signal }).catch((e: unknown) => e);
+      await until("the reservation to wait on the lock", async () => (await lock.sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`)[0]!.n >= 1);
+      abort.abort();
+      await pending;
+      await new Promise((r) => setTimeout(r, 200));
+    } finally {
+      await lock.done();
+    }
+    await until("the request to finish on the server", async () => logs.text().includes("recording the outcome failed"));
+    expect(logs.text()).toMatch(/ai draft aiu_[^:]+: cancelled; recording the outcome failed \(Error 08006\)/);
+    expect(fake.received).toHaveLength(0);
+    // A masked error would have reached the app's 500 handler, which logs the error itself (with its text).
+    expect(logs.text()).not.toMatch(/"level":50/);
+    expectClean(logs.text(), [SENTENCE, "connection lost"]);
+  });
+});
+
+describe("the reservation lock wait is bounded and pinned to READ COMMITTED (final review finding 4)", () => {
+  let app: BinhiApp;
+  let fake: FakeOpenAi;
+  beforeAll(async () => {
+    fake = await startFakeOpenAi();
+    app = await testApp({ BINHI_AI_ENABLED: "true", BINHI_OPENAI_API_KEY: MARKER_KEY, BINHI_AI_ENDPOINT: fake.endpoint }, { aiUsage: (db) => new AiUsageService(db, 200) });
+  });
+  afterAll(async () => {
+    await app.close();
+    await fake.close();
+  });
+  beforeEach(async () => {
+    fake.reset();
+    await app.sql`truncate binhi_ai_usage`;
+  });
+
+  it("has a named default lock timeout", () => {
+    expect(RESERVE_LOCK_TIMEOUT_MS).toBe(5_000);
+  });
+
+  it("answers busy instead of waiting forever when another session holds the lock, and stores nothing", async () => {
+    const userId = await makeUserIn(app);
+    const lock = holdGroupLock();
+    await lock.ready;
+    try {
+      const started = Date.now();
+      const r = await new AiUsageService(app.db, 200).reserve({ userId, group: "free", accountLimit: 5, groupCap: 100, now: new Date() });
+      expect(r).toEqual({ ok: false, reason: "busy" });
+      expect(Date.now() - started).toBeLessThan(3_000);
+    } finally {
+      await lock.done();
+    }
+    expect(await app.db.select().from(aiUsage)).toHaveLength(0);
+  });
+
+  it("gives up at the default limit too (about 5 s), not never", async () => {
+    const userId = await makeUserIn(app);
+    const lock = holdGroupLock();
+    await lock.ready;
+    try {
+      const started = Date.now();
+      const r = await new AiUsageService(app.db).reserve({ userId, group: "free", accountLimit: 5, groupCap: 100, now: new Date() });
+      const waited = Date.now() - started;
+      expect(r).toEqual({ ok: false, reason: "busy" });
+      expect(waited).toBeGreaterThanOrEqual(4_500);
+      expect(waited).toBeLessThan(15_000);
+    } finally {
+      await lock.done();
+    }
+  });
+
+  it("the route answers 429 AI_BUSY with a plain message, calls nothing and counts nothing", async () => {
+    const s = await sessionFor(app);
+    const lock = holdGroupLock();
+    await lock.ready;
+    let res;
+    try {
+      res = await api(app.app, s).post("/api/ai/drafts", { sentence: SENTENCE });
+    } finally {
+      await lock.done();
+    }
+    expect(res.statusCode).toBe(429);
+    expect(res.json().error).toMatchObject({ code: "AI_BUSY", message: "AI drafting is busy right now. Wait a minute and try again." });
+    expect(fake.received).toHaveLength(0);
+    expect(await app.db.select().from(aiUsage)).toHaveLength(0);
+    // Once the lock is free the same request goes through.
+    expect((await api(app.app, s).post("/api/ai/drafts", { sentence: SENTENCE })).statusCode).toBe(201);
+  });
+
+  it("still admits exactly the limit when the sessions default to REPEATABLE READ (the transaction pins READ COMMITTED)", async () => {
+    const userId = await makeUserIn(app);
+    const clients = Array.from({ length: 20 }, () => {
+      const client = postgres(TEST_DATABASE_URL, { max: 1, onnotice: () => {}, connection: { default_transaction_isolation: "repeatable read" } });
+      return { client, usage: new AiUsageService(drizzle(client, { schema })) };
+    });
+    try {
+      await Promise.all(clients.map((c) => c.client`select 1`));
+      const results = await together(clients.map((c) => () => c.usage.reserve({ userId, group: "free", accountLimit: 5, groupCap: 1000, now: NOW })));
+      expect(results.filter((r) => r.ok)).toHaveLength(5);
+    } finally {
+      await Promise.all(clients.map((c) => c.client.end()));
+    }
+    expect(await app.db.select().from(aiUsage)).toHaveLength(5);
+  });
+});
+
+async function makeUserIn(app: BinhiApp): Promise<string> {
+  const id = newId("usr");
+  await app.db.insert(users).values({ id, email: `${id}@example.com`, passwordHash: "not-a-real-hash", displayName: "Tester" });
+  return id;
+}

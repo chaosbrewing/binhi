@@ -37,6 +37,7 @@ const ALLOWANCE = "You have used all of today's AI drafts. You can draft again a
 const CAP_FREE = "AI drafting has reached its daily limit for free accounts. Try again after midnight UTC.";
 const CAP_PAID = "AI drafting has reached a daily limit on our side. This is our limit, not your plan's. Try again after midnight UTC.";
 const OUR_SIDE = "AI drafting is not working on our side right now. Try again later.";
+const BUSY = "AI drafting is busy right now. Wait a minute and try again.";
 const FAILURES: Record<DraftErrorCode, string> = {
   offline: "BINHI could not reach OpenAI. Try again later.",
   "bad-key": OUR_SIDE,
@@ -51,6 +52,13 @@ const FAILURES: Record<DraftErrorCode, string> = {
   cancelled: "The draft was cancelled.",
 };
 const failed = (message: string) => new HttpError(502, "AI_FAILED", `${message} Nothing was created.`);
+
+/** What a log line may say about an error: its kind and a database or system code. Never its text, which could quote the sentence. */
+const errorTag = (e: unknown): string => {
+  const name = e instanceof Error ? e.name : typeof e;
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[0-9A-Z_]{2,32}$/.test(code) ? `${name} ${code}` : name;
+};
 
 const groupOf = (plan: PlanId): AiGroup => (plan === "plus" || plan === "pro" ? "paid" : "free");
 
@@ -97,7 +105,8 @@ export function registerAiRoutes(app: FastifyInstance, deps: Deps): void {
       const now = new Date();
       const reserved = await deps.usage.reserve({ userId: user.id, group, accountLimit: limits.aiDraftsPerDay, groupCap: group === "paid" ? config.aiPaidDaily ?? 300 : config.aiFreeDaily ?? 100, now });
       if (!reserved.ok) {
-        deps.log(`ai draft refused: ${reserved.reason === "account" ? "allowance used" : `${group} cap reached`}`);
+        deps.log(`ai draft refused: ${reserved.reason === "account" ? "allowance used" : reserved.reason === "busy" ? "reservation lock wait timed out" : `${group} cap reached`}`);
+        if (reserved.reason === "busy") throw new HttpError(429, "AI_BUSY", BUSY);
         if (reserved.reason === "account") throw new HttpError(429, "AI_ALLOWANCE", ALLOWANCE);
         throw new HttpError(429, "AI_CAP", group === "paid" ? CAP_PAID : CAP_FREE);
       }
@@ -131,24 +140,41 @@ export function registerAiRoutes(app: FastifyInstance, deps: Deps): void {
         projectId = (await deps.projects.create(user.id, { kind: "design", name: draft.title, document: draft.document, source: { templateId, version } }, req.ip)).id;
       } catch (e) {
         const code: DraftErrorCode | "error" = browser.signal.aborted ? "cancelled" : deadline.aborted ? "timeout" : e instanceof DraftError ? e.code : "error";
-        if (!called) {
-          await deps.usage.release(usageId);
-          deps.log(`ai draft ${usageId}: ${code}, released (OpenAI not called)`);
-        } else {
-          await deps.usage.finish(usageId, { outcome: code === "cancelled" ? "cancelled" : "failed", inputTokens, outputTokens });
-          // The error's own text could quote the draft, so only its code, status or kind is kept.
-          const detail = e instanceof DraftError && e.status ? ` (HTTP ${e.status})` : e instanceof DraftError ? "" : ` (${e instanceof Error ? e.name : typeof e})`;
-          deps.log(`ai draft ${usageId}: ${code}${detail}, ${inputTokens} input and ${outputTokens} output tokens`);
+        // Recording the outcome must never replace the error the person is told about.
+        try {
+          if (!called) {
+            await deps.usage.release(usageId);
+            deps.log(`ai draft ${usageId}: ${code}, released (OpenAI not called)`);
+          } else {
+            await deps.usage.finish(usageId, { outcome: code === "cancelled" ? "cancelled" : "failed", inputTokens, outputTokens });
+            // The error's own text could quote the draft, so only its code, status or kind is kept.
+            const detail = e instanceof DraftError && e.status ? ` (HTTP ${e.status})` : e instanceof DraftError ? "" : ` (${e instanceof Error ? e.name : typeof e})`;
+            deps.log(`ai draft ${usageId}: ${code}${detail}, ${inputTokens} input and ${outputTokens} output tokens`);
+          }
+        } catch (bookkeeping) {
+          deps.log(`ai draft ${usageId}: ${code}; recording the outcome failed (${errorTag(bookkeeping)})`);
         }
         if (e instanceof HttpError && !browser.signal.aborted && !deadline.aborted) throw e;
         throw failed(code === "error" ? "BINHI could not create the draft." : FAILURES[code]);
       }
 
-      await deps.usage.finish(usageId, { outcome: "ok", inputTokens, outputTokens, projectId });
-      deps.log(`ai draft ${usageId}: ok, ${inputTokens} input and ${outputTokens} output tokens`);
-      const used = await deps.usage.usedToday(user.id, now);
+      // OpenAI has been paid and the project exists: from here nothing may turn the answer into an error. A failure to
+      // record the outcome leaves the row "reserved", which still counts against the day, so the slot is not handed back.
+      try {
+        await deps.usage.finish(usageId, { outcome: "ok", inputTokens, outputTokens, projectId });
+        deps.log(`ai draft ${usageId}: ok, ${inputTokens} input and ${outputTokens} output tokens`);
+      } catch (bookkeeping) {
+        deps.log(`ai draft ${usageId}: ok, project ${projectId}; recording the outcome failed (${errorTag(bookkeeping)})`);
+      }
+      let remaining = 0;
+      try {
+        remaining = Math.max(0, limits.aiDraftsPerDay - (await deps.usage.usedToday(user.id, now)));
+      } catch (counting) {
+        // The page reads the allowance again from /api/ai/status after every draft; 0 here only means "not known".
+        deps.log(`ai draft ${usageId}: could not count today's drafts (${errorTag(counting)})`);
+      }
       reply.status(201);
-      return { projectId, remaining: Math.max(0, limits.aiDraftsPerDay - used) };
+      return { projectId, remaining };
     } finally {
       reply.raw.off("close", onClose);
     }

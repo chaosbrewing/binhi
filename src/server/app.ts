@@ -70,6 +70,8 @@ export interface AppDeps {
   billingProvider?: BillingProvider | null;
   /** Test seam: the "Before you pay" values. Production never sets this: it is PLAN_DISPLAY, whose fields are all null. */
   planDisplay?: PlanDisplayTable;
+  /** Test seam: build the AI usage service on the app's database (tests make its bookkeeping fail or shorten its lock wait). Production never sets this. */
+  aiUsage?: (db: Db) => AiUsageService;
 }
 
 export interface BinhiApp {
@@ -467,7 +469,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   registerCreativeRoutes(app, { requireUser, sites: siteSvc, assets: assetSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc });
   registerTemplateLibraryRoutes(app, { requireUser, library: templateLibrarySvc, previewCsp });
   await registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc, billing: billingSvc, terms: termsSvc, config, display: deps.planDisplay ?? PLAN_DISPLAY, webhookLimiter, log: (m) => app.log.info(m) });
-  registerAiRoutes(app, { requireUser, config, entitlements: entitlementSvc, terms: termsSvc, projects: projectSvc, usage: new AiUsageService(db), log: (m) => app.log.info(m), fetchImpl: deps.aiFetchImpl, requestTimeoutMs: deps.aiRequestTimeoutMs });
+  registerAiRoutes(app, { requireUser, config, entitlements: entitlementSvc, terms: termsSvc, projects: projectSvc, usage: deps.aiUsage ? deps.aiUsage(db) : new AiUsageService(db), log: (m) => app.log.info(m), fetchImpl: deps.aiFetchImpl, requestTimeoutMs: deps.aiRequestTimeoutMs });
 
   /* ------------------------------------------------------------- client SPA */
   // Built client: dist/client next to dist/server, or (when running from source) ../../dist/client.

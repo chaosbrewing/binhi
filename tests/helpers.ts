@@ -24,6 +24,8 @@ export interface TestAppOptions {
   billingProvider?: import("../src/server/billing/provider.js").BillingProvider | null;
   /** The "Before you pay" values (test seam); by default PLAN_DISPLAY, whose fields are all null. */
   planDisplay?: import("../src/core/plans.js").PlanDisplayTable;
+  /** The AI usage service (test seam), built on this app's database; by default the real one. */
+  aiUsage?: NonNullable<import("../src/server/app.js").AppDeps["aiUsage"]>;
 }
 
 export async function testApp(overrides: Record<string, string> = {}, options: TestAppOptions = {}): Promise<BinhiApp> {
@@ -44,7 +46,7 @@ export async function testApp(overrides: Record<string, string> = {}, options: T
     const res = await appRef!.inject({ method: "GET", url: url.pathname + url.search, headers: (init?.headers as Record<string, string>) ?? {} });
     return new Response(res.body, { status: res.statusCode, headers: res.headers as Record<string, string> });
   });
-  const built = await buildApp({ config, db, sql, fetchImpl, oidcFetchImpl: options.oidcFetchImpl, templates: options.templates, logStream: options.logStream, aiRequestTimeoutMs: options.aiRequestTimeoutMs, billingProvider: options.billingProvider, planDisplay: options.planDisplay });
+  const built = await buildApp({ config, db, sql, fetchImpl, oidcFetchImpl: options.oidcFetchImpl, templates: options.templates, logStream: options.logStream, aiRequestTimeoutMs: options.aiRequestTimeoutMs, billingProvider: options.billingProvider, planDisplay: options.planDisplay, aiUsage: options.aiUsage });
   appRef = built.app;
   const close = built.close;
   built.close = async () => {
