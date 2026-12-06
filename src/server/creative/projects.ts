@@ -5,6 +5,7 @@ import { newId } from "../../core/ids.js";
 import { parseProjectDocument, projectAssetIds, type ProjectKind } from "../../core/creative/index.js";
 import { badRequest, conflict, notFound } from "../security/errors.js";
 import { audit } from "../audit.js";
+import type { EntitlementService } from "../billing/entitlements.js";
 import type { LibraryService } from "./library.js";
 
 export interface ProjectSummary {
@@ -28,7 +29,6 @@ export interface ProjectDetail extends ProjectSummary {
   document: unknown;
 }
 
-const MAX_PROJECTS_PER_OWNER = 500;
 
 function metaOf(kind: ProjectKind, document: unknown): ProjectSummary["meta"] {
   const d = document as Record<string, unknown>;
@@ -71,6 +71,7 @@ export class ProjectService {
   constructor(
     private readonly db: Db,
     private readonly library: LibraryService,
+    private readonly entitlements: EntitlementService,
   ) {}
 
   async list(ownerId: string, kind?: ProjectKind): Promise<ProjectSummary[]> {
@@ -99,7 +100,8 @@ export class ProjectService {
     if (!name) throw badRequest("Give your project a name");
     const document = parseProjectDocument(input.kind, input.document);
     const count = await this.db.select({ n: sql<number>`count(*)::int` }).from(projects).where(and(eq(projects.ownerId, ownerId), isNull(projects.deletedAt)));
-    if ((count[0]?.n ?? 0) >= MAX_PROJECTS_PER_OWNER) throw badRequest(`You can have up to ${MAX_PROJECTS_PER_OWNER} projects`);
+    const { limits } = await this.entitlements.limitsFor(ownerId);
+    if ((count[0]?.n ?? 0) >= limits.maxProjects) throw badRequest(`You can have up to ${limits.maxProjects} projects`);
     const id = newId("prj");
     const now = new Date();
     await this.db.insert(projects).values({ id, ownerId, kind: input.kind, name, document, schemaVersion: document.schemaVersion, revision: 0, ...(input.source ? { sourceTemplateId: input.source.templateId, sourceTemplateVersion: input.source.version } : {}), ...(input.details && input.kind === "design-template" ? { description: input.details.description, category: input.details.category, tags: input.details.tags } : {}), createdAt: now, updatedAt: now });

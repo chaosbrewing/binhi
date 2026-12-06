@@ -29,6 +29,8 @@ import { BrandKitService } from "./creative/brandKits.js";
 import { registerCreativeRoutes } from "./creative/routes.js";
 import { TemplateLibraryService } from "./templates/library.js";
 import { registerTemplateLibraryRoutes } from "./templates/routes.js";
+import { EntitlementService } from "./billing/entitlements.js";
+import { registerBillingRoutes } from "./billing/routes.js";
 import { SocialAuth, GRANT_COOKIE, bindingCookie, callbackPath } from "./auth/social.js";
 import { registerSocialRoutes } from "./auth/routes.js";
 
@@ -56,7 +58,7 @@ export interface BinhiApp {
   app: FastifyInstance;
   db: Db;
   sql: Sql;
-  services: { sites: SiteService; assets: AssetService; sessions: SessionService; publish: PublishService; library: LibraryService; projects: ProjectService; brandKits: BrandKitService; templateLibrary: TemplateLibraryService };
+  services: { sites: SiteService; assets: AssetService; sessions: SessionService; publish: PublishService; library: LibraryService; projects: ProjectService; brandKits: BrandKitService; templateLibrary: TemplateLibraryService; entitlements: EntitlementService };
   close(): Promise<void>;
 }
 
@@ -71,11 +73,12 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   const storage = deps.storage ?? (config.mediaStorage === "disk" ? new DiskStorage(config.mediaDir!) : new PostgresBlobStorage(db));
 
   const sessionsSvc = new SessionService(db, config.sessionSecret);
-  const siteSvc = new SiteService(db);
-  const assetSvc = new AssetService(db, storage, config.maxUploadBytes);
+  const entitlementSvc = new EntitlementService(db, config);
+  const siteSvc = new SiteService(db, entitlementSvc);
+  const assetSvc = new AssetService(db, storage, config.maxUploadBytes, entitlementSvc);
   const publishSvc = new PublishService(db, new LocalPublishingAdapter(db), { publicUrl: config.publicUrl, verifyBaseUrl: config.verifyBaseUrl, fetchImpl: deps.fetchImpl ?? fetch });
   const librarySvc = new LibraryService(db, storage, config.maxUploadBytes);
-  const projectSvc = new ProjectService(db, librarySvc);
+  const projectSvc = new ProjectService(db, librarySvc, entitlementSvc);
   const brandKitSvc = new BrandKitService(db, librarySvc);
 
   const app = Fastify({ logger: config.env !== "test", bodyLimit: 6 * 1024 * 1024, trustProxy: true, disableRequestLogging: true });
@@ -381,6 +384,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   /* ------------------------------------------------- creative studio (Phase 1) */
   registerCreativeRoutes(app, { requireUser, sites: siteSvc, assets: assetSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc });
   registerTemplateLibraryRoutes(app, { requireUser, library: templateLibrarySvc, previewCsp });
+  registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc });
 
   /* ------------------------------------------------------------- client SPA */
   // Built client: dist/client next to dist/server, or (when running from source) ../../dist/client.
@@ -400,7 +404,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
     app,
     db,
     sql,
-    services: { sites: siteSvc, assets: assetSvc, sessions: sessionsSvc, publish: publishSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc, templateLibrary: templateLibrarySvc },
+    services: { sites: siteSvc, assets: assetSvc, sessions: sessionsSvc, publish: publishSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc, templateLibrary: templateLibrarySvc, entitlements: entitlementSvc },
     async close() {
       await app.close();
       if (created) await created.sql.end();
