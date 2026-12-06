@@ -13,7 +13,8 @@ These are yours to resolve. Until they are, nobody is charged and AI stays off i
 - The sentence does go to OpenAI through BINHI's server. BINHI does not store it.
 - The line must say that. A qualified person must review the wording, and you must approve it.
 - The only place the AI notice text lives in the app is `src/core/ai/notice.ts`. The draft wording is in `docs/legal/DRAFT-ai-notice.md` and is not in the app.
-- There is no AI terms gate. AI is refused for lack of accepted terms only while `BINHI_LEGAL_PUBLISHED` is true.
+- AI is refused for lack of accepted terms only while `BINHI_LEGAL_PUBLISHED` is true.
+- In production the app refuses to start when `BINHI_AI_ENABLED` is true and `BINHI_LEGAL_PUBLISHED` is not true. So AI can only be on in production after the legal pages are published and people have accepted the terms. Outside production (tests, a developer PC) this check does not apply.
 - **AI must not be turned on in production before this is done.**
 
 **(b) Decisions and reviews only you can make.**
@@ -74,11 +75,12 @@ The smoke script `scripts/smoke.mjs` was edited and tested only against a stub s
    - three new tables: `binhi_subscriptions`, `binhi_ai_usage`, `binhi_billing_events`, with their indexes and foreign keys;
    - three new empty columns on `binhi_users`: `terms_accepted_at`, `terms_version`, `purged_at`.
    If production is behind, expect earlier migrations too, from the first one it lacks. Stop and read them before you go on.
-   If the diff shows a drop, a rename or a changed column, stop. This is step 2.2 of the Phase 1 checklist. Running the old build on the new schema was checked only for migration 0001 (see the Phase 1 checklist). No such check is recorded for 0005 to 0008.
+   If the diff shows a drop, a rename or a changed column, stop. This is step 2.2 of the Phase 1 checklist. Running the old build on the new schema was checked for migration 0001 (see the Phase 1 checklist) and, on 2026-12-07, for 0005 to 0008: the old build `e95e560` (the merge base with `main`) ran its own `npm test` against a fresh disposable database migrated to 0008 with this branch's migrations at commit `9d97a4d`, and all 312 tests in 31 files passed. That was a developer PC with PostgreSQL 14, not the production database. Details are in `docs/WEB_BUILD_LOG.md`.
 3. **Secrets in Replit.** Keep all four flags unset or `false`. You can add the secrets now. They do nothing while their flag is off.
    - `BINHI_OPENAI_API_KEY`: the key. Use a separate OpenAI project made only for BINHI. Never put it in a file or a chat.
    - **OpenAI monthly limit.** In that OpenAI project set a hard monthly spending limit you can afford to lose. This is required. The daily caps count drafts, not money, and sign-up is open.
-   - `BINHI_PLANS_CUTOFF`: not yet. Set it when you turn plans on (section 4).
+   - `BINHI_PLANS_CUTOFF`: not yet. Set it when you turn plans on (section 4.4).
+   - Never set `BINHI_AI_ENDPOINT` in production. It is for the local test fake only, and the app refuses to start in production when it is set.
    - Payment provider keys: not possible until D-W5 is answered and the adapter exists.
 4. **Publish.** Publish from Replit as in step 3 of the Phase 1 checklist. Approve the schema diff from step 2.
 5. **Smoke test, dark.** From a computer with this repository, run:
@@ -99,7 +101,9 @@ Rules for every flag:
 - A wrong setting makes the app refuse to start. That shows as a failed deployment, not a half-on feature. Read the message in the deployment log. It says which setting is wrong and never prints a secret.
 - Check in Replit how a changed secret reaches the deployment (a new publish is the usual way). The `/api/health` answer is the proof that it did.
 
-Suggested order: legal, plans, AI, billing. Billing is always last and only after legal.
+Order: legal, AI, billing, plans last (design spec, section 7: Free-plan limits apply only after checkout works).
+- Legal comes first. In production AI cannot start without it, and checkout is refused until terms are accepted.
+- Plans come last because turning them on moves every account created at or after the cutoff to the Free plan. Those people need a working way to pay before that happens.
 
 ### 4.1 Legal pages (`BINHI_LEGAL_PUBLISHED`)
 
@@ -117,46 +121,65 @@ Then set `BINHI_LEGAL_PUBLISHED=true`. After publishing, check:
 
 Changing `BINHI_TERMS_VERSION` later asks everyone to accept again.
 
-### 4.2 Plan limits (`BINHI_PLANS_ENFORCED`)
+### 4.2 AI drafting (`BINHI_AI_ENABLED`)
 
-Set `BINHI_PLANS_CUTOFF` and `BINHI_PLANS_ENFORCED=true` together. Enforcement without a cutoff stops the app starting.
-- The cutoff is an ISO date, for example `2027-01-01T00:00:00Z`. Accounts created before it keep the old limits ("Current plan"). Accounts created at or after it are Free.
-- Set the first cutoff at or after the moment you turn enforcement on. A cutoff in the past turns every account made since then into Free at once.
-- Pick it once. Do not move it earlier afterwards: accounts made between the two dates would drop from the old limits to Free.
+Do not start until the legal pages are on (4.1), blockers (a) and (d) are done, and the OpenAI monthly limit is set.
+- Set `BINHI_AI_ENABLED=true`. The key must be set, or the app refuses to start.
+- In production the app also refuses to start if `BINHI_LEGAL_PUBLISHED` is not true, or if `BINHI_AI_ENDPOINT` is set. The deployment log names the setting.
+- An account that has not accepted the current terms is refused AI until it does.
+- Daily caps: `BINHI_AI_FREE_DAILY` (default 100) and `BINHI_AI_PAID_DAILY` (default 300), shared by all accounts in each group, counted by UTC day. These are proposals (D-W4).
 
 Check after publishing:
+- `/api/health` shows `ai` and `legalPublished` both `true`;
+- Home shows the drafting box, the consent line and the allowance;
+- one draft with a throwaway account makes a design under Projects;
+- the OpenAI dashboard shows that one call and its cost. Compare it with your monthly limit;
+- an account can draft 5 times a day, then gets a plain message. Plans are not on yet, so every account has the "Current plan" allowance of 5;
+- take the timing in section 6.
+
+### 4.3 Billing (`BINHI_BILLING_ENABLED`)
+
+Not possible in production yet (blocker c). When the real adapter exists, also needed: D-W4, D-W5, D-W9, D-W6, the legal pages already on (checkout is refused until terms are accepted), and real prices, currency, tax text and period in `PLAN_DISPLAY` in `src/core/plans.ts`. While any of those fields is empty the "Before you pay" panel offers no payment. Test with the provider's test mode and a test card first. Never use a real card for a test.
+
+Check after publishing:
+- `/api/health` shows `billing` `true`;
+- the account page shows the billing section, and a throwaway account can reach the provider's test checkout and return;
+- the subscription is recorded only after the provider's webhook arrives, not when the browser comes back.
+
+While plans are not enforced, every account has the old limits, paying or not. A paid plan's larger numbers (for example 30 or 100 AI drafts a day) apply only once plans are on (4.4). Say so to anyone who pays before then.
+
+### 4.4 Plan limits (`BINHI_PLANS_ENFORCED`), last
+
+Do not start until billing works in production (4.3): a person can pay, the subscription is recorded on their account from the provider's webhook, and they can reach the provider's page to cancel.
+
+What turning plans on does, in plain terms:
+- **Accounts created at or after the cutoff move to the Free plan at once**, unless they pay: 3 websites, 50 design and photo projects, 50 MB per website, 5 AI drafts a day. If such an account already has more than that, nothing is deleted or hidden. It can still open, edit, save and export everything, but it cannot create more until it is under the limit or pays.
+- Accounts created before the cutoff keep the old limits ("Current plan"): 50 websites, 500 projects, 200 MB and 500 files per website, 5 AI drafts a day. If such an account pays, each of its limits is the larger of the paid plan's number and the old one, so paying never lowers anything.
+- A paying account of any age gets its paid plan while the subscription is active, and for 7 days after a failed payment.
+
+Set `BINHI_PLANS_CUTOFF` and `BINHI_PLANS_ENFORCED=true` together. Enforcement without a cutoff stops the app starting.
+- The cutoff is an ISO date, for example `2027-01-01T00:00:00Z`. Accounts created before it keep the old limits. Accounts created at or after it are Free.
+- Set the first cutoff at or after the moment you turn enforcement on. A cutoff in the past turns every account made since then into Free at once.
+- Pick it once. Do not move it earlier afterwards: accounts made between the two dates would drop from the old limits to Free.
+- Limits are counted before a new item is saved. Two requests from the same account at the same moment can both pass the count, so an account can end up one item over a limit. Nothing breaks: the next create is refused. The limits are soft in this sense.
+
+Check after publishing:
+- `/api/health` shows `plansEnforced` `true`;
 - an old account shows "Plan and usage" with the plan "Current plan" and its old limits;
 - a new throwaway account shows "Free", 3 websites, 50 projects;
 - creating a fourth website on the Free account is refused with a plain message, and everything already made still opens, edits, saves and exports;
 - the "Plan and usage" section appears on the account page. With the flag off it does not.
 
-### 4.3 AI drafting (`BINHI_AI_ENABLED`)
-
-Do not start until blockers (a) and (d) are done, and the OpenAI monthly limit is set.
-- Set `BINHI_AI_ENABLED=true`. The key must be set, or the app refuses to start.
-- Daily caps: `BINHI_AI_FREE_DAILY` (default 100) and `BINHI_AI_PAID_DAILY` (default 300), shared by all accounts in each group, counted by UTC day. These are proposals (D-W4).
-
-Check after publishing:
-- Home shows the drafting box, the consent line and the allowance;
-- one draft with a throwaway account makes a design under Projects;
-- the OpenAI dashboard shows that one call and its cost. Compare it with your monthly limit;
-- a Free or old account can draft 5 times a day, then gets a plain message;
-- take the timing in section 6.
-
-### 4.4 Billing (`BINHI_BILLING_ENABLED`)
-
-Not possible in production yet (blocker c). When the real adapter exists, also needed: D-W4, D-W5, D-W9, D-W6, the legal pages already on (checkout is refused until terms are accepted), and real prices, currency, tax text and period in `PLAN_DISPLAY` in `src/core/plans.ts`. While any of those fields is empty the "Before you pay" panel offers no payment. Test with the provider's test mode and a test card first. Never use a real card for a test.
-
 ## 5. Turning a flag off
 
-For each one: set the flag to `false` (or remove it), publish, then check `/api/health` shows `false`. Nothing a person made is deleted by turning a flag off.
+For each one: set the flag to `false` (or remove it), publish, then check `/api/health` shows `false`. Nothing a person made is deleted by turning a flag off. Turn flags off in the reverse order: plans, billing, AI, legal.
 
-| Flag | What people see after it is off | What is kept |
-|---|---|---|
-| `BINHI_AI_ENABLED` | The drafting box and the AI page go away. Drafting answers 403. | Designs already drafted, as ordinary projects. Usage rows. |
-| `BINHI_PLANS_ENFORCED` | Everyone has the old limits again. The plan section disappears. | Subscription rows. Nothing is hidden. |
-| `BINHI_LEGAL_PUBLISHED` | The five pages, the footer, the sign-up box and the terms step go away. AI and checkout are no longer held for terms. | Each account's accepted version and time. |
-| `BINHI_BILLING_ENABLED` | Checkout, the portal and the webhook answer 403. The billing section goes away. | Subscription rows and the provider's ids. |
+| Flag | What people see after it is off | What is kept | Before you turn it off |
+|---|---|---|---|
+| `BINHI_PLANS_ENFORCED` | Everyone has the old limits again. The plan section disappears. | Subscription rows. Nothing is hidden. | Nothing. This is the safe first step. |
+| `BINHI_BILLING_ENABLED` | Checkout, the portal and the webhook answer 403. The billing section goes away. | Subscription rows and the provider's ids. | Turn plans off first, or in the same publish. Otherwise accounts created at or after the cutoff stay on Free with no way to pay. |
+| `BINHI_AI_ENABLED` | The drafting box and the AI page go away. Drafting answers 403. | Designs already drafted, as ordinary projects. Usage rows. | Nothing. |
+| `BINHI_LEGAL_PUBLISHED` | The five pages, the footer, the sign-up box and the terms step go away. Checkout is no longer held for terms. | Each account's accepted version and time. | In production, turn AI off first or in the same publish. With AI on and legal off the app refuses to start. Billing should be off too, since checkout would no longer ask for the terms. |
 
 Two cautions on billing:
 - While billing is off the webhook refuses events. A real provider may retry or give up. Find out which before the first real customer.
@@ -180,6 +203,8 @@ Do this on the published site, with AI on, using a throwaway account, before any
 
 If any request is cut before 70 seconds, stop and tell the engineer. Nothing here has been measured yet.
 
+Also measure, while you are on the published site: how many proxies Replit puts in front of the app, that is, how many addresses it adds to the `X-Forwarded-For` header before the request reaches BINHI. The server currently trusts that header as it arrives (`trustProxy: true` in `src/server/app.ts`), so the address BINHI sees for a request is the first one in that header. Nobody has measured the hop count. It must be confirmed before anyone changes `trustProxy`, for example to a fixed number of hops. Do not change it as part of this launch.
+
 ## 7. Legal-side steps
 
 These come from the drafts in `docs/legal/`. They are not legal advice and nobody has reviewed them.
@@ -191,6 +216,7 @@ These come from the drafts in `docs/legal/`. They are not legal advice and nobod
    - Decide `BINHI_PURGE_AFTER_DAYS`. It is the number of days after deletion before content is removed. Billing records are kept; how long is counsel's decision.
    - Run the purge once on a **copy** of the database, never on production for the first run. Make the copy by restoring the snapshot or dump **into a separate, new database**. Never restore over the production database, and do not use a restore feature that replaces it in place.
    - Before you run it, check where it will point. `BINHI_DATABASE_URL` wins over `DATABASE_URL`. In a Replit shell `DATABASE_URL` is usually set, so set `BINHI_DATABASE_URL` yourself to the copy. Then print where it points, without the password: `node -e "const u=new URL(process.env.BINHI_DATABASE_URL||process.env.DATABASE_URL);console.log(u.hostname,u.pathname)"`. It must show the copy, not production.
+   - Run `npm run build` first, in the same checkout. The purge script uses the built server in `dist/` when that folder exists, and only falls back to the sources when it does not, so an old `dist/` would run old code.
    - Then run `npm run purge:deleted` with `BINHI_PURGE_AFTER_DAYS` set. The script prints one line first, `Target database: host ..., name ...` (never the user or the password), and then purges at once. It does not ask. Keep that line as the record of what it used.
    - If media is stored on disk, point `BINHI_MEDIA_DIR` at a copy too.
    - Check one deleted account by hand: its content and files are gone, other accounts are untouched, and an account that had a subscription keeps a stub row.
