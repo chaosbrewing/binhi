@@ -231,6 +231,7 @@ export class BillingService { constructor(db: Db, provider: BillingProvider | nu
 **Files:**
 - Create: `docs/WEB_SOFT_LAUNCH.md`
 - Modify: `src/server/app.ts` (`/api/health` adds `ai`, `billing`, `plansEnforced`, `legalPublished` booleans), `scripts/smoke.mjs`, `tests/integration/auth.test.ts` or a new `tests/integration/health.test.ts`
+- Added while building (Task 8, controller rulings): `/api/auth/me` also carries `plansEnforced`, and `src/client/api.ts`, `src/client/auth/AuthContext.tsx` and `src/client/dashboard/AccountPage.tsx` show "Plan and usage" only while it is true (`tests/unit/account-plan-gate.test.ts`, one assertion in `e2e/social-auth.ts`); `tests/unit/smoke-script.test.ts`; `tests/test-database.ts` and `tests/unit/test-database.test.ts` (no default test database address), `README.md`, `docs/TESTING.md`, `replit.md` (wording)
 
 **Interfaces:**
 - Produces: `/api/health` response `{ ok, service, version, env, signupEnabled, ai, billing, plansEnforced, legalPublished }`; the smoke script fails if any of the four new flags is true on a deployment it was told is "dark" (`--expect-dark`).
