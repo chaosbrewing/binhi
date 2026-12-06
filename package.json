@@ -31,7 +31,8 @@
     "db:compat": "node scripts/check-migration-compat.mjs",
     "test:e2e:remote": "node --import tsx e2e/run.ts --remote",
     "smoke": "node scripts/smoke.mjs",
-    "db:check": "node --import tsx scripts/db-check.ts"
+    "db:check": "node --import tsx scripts/db-check.ts",
+    "purge:deleted": "node --import tsx scripts/purge-deleted.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.1",
