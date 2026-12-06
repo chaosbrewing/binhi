@@ -133,7 +133,9 @@ async function purgeOne(db: Db, storage: ObjectStorage, userId: string, cutoff: 
         .set({ email: `deleted-${userId}@deleted.invalid`, passwordHash: "deleted", passwordEnabled: false, displayName: "Deleted account", purgedAt: now })
         .where(eq(users.id, userId));
     } else {
-      if (!KEEP_BILLING_RECORDS) await tx.delete(subscriptions).where(eq(subscriptions.userId, userId));
+      // No kept billing row points here. (If KEEP_BILLING_RECORDS were ever false, the subscription row would go with the
+      // account through its ON DELETE CASCADE; the purge never writes the subscription table itself, because the billing
+      // service is its only writer, which tests/integration/billing.test.ts checks.)
       await tx.delete(users).where(eq(users.id, userId));
     }
     await tx.insert(auditLog).values({ id: newId("aud"), actorId: null, siteId: null, action: "account.purged", details: { account: userId, keptAccountRow: keptBilling }, ip: null });
