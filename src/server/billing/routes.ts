@@ -8,6 +8,7 @@ import type { ApplyResult, BillingService } from "./service.js";
 import { HttpError, tooMany } from "../security/errors.js";
 import type { RateLimiter } from "../security/rateLimit.js";
 import { isDisclosureComplete, type PlanDisplayTable } from "../../core/plans.js";
+import { termsRequiredError, type TermsService } from "../account/terms.js";
 
 /** The webhook's body limit. Provider events are a few hundred bytes each; anything bigger is refused with 413. */
 export const WEBHOOK_MAX_BYTES = 64 * 1024;
@@ -19,6 +20,8 @@ interface Deps {
   requireUser: (req: FastifyRequest) => AuthUser;
   entitlements: EntitlementService;
   billing: BillingService;
+  /** Terms acceptance (Task 7). Optional so the desktop, which has no terms, keeps compiling; absent means never required. */
+  terms?: Pick<TermsService, "required">;
   config: Pick<Config, "billingEnabled" | "publicUrl">;
   /** The values shown before paying. Production passes PLAN_DISPLAY; only tests pass anything else. */
   display: PlanDisplayTable;
@@ -76,6 +79,9 @@ export async function registerBillingRoutes(app: FastifyInstance, deps: Deps): P
   app.post("/api/billing/checkout", async (req) => {
     if (!enabled()) throw new HttpError(403, "BILLING_DISABLED", DISABLED);
     const user = deps.requireUser(req);
+    // With the legal pages published, checkout waits for the current terms. The portal does not: managing or cancelling
+    // an existing subscription never depends on accepting new terms.
+    if (deps.terms && (await deps.terms.required(user.id))) throw termsRequiredError();
     const body = CheckoutBody.parse(req.body ?? {});
     // The page cannot show the person price, currency, tax and renewal period, so nothing may be started.
     if (!isDisclosureComplete(deps.display[body.plan])) {

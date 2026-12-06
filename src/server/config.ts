@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { loadOAuthConfig, type OAuthConfig } from "./auth/oidc.js";
 import { resolveEndpoint } from "./ai/openai.js";
+import { LEGAL_APPROVED_VERSION } from "./legal-approved.js";
 
 /** A clear yes or no; anything else is a configuration error, so a typo cannot leave a switch in the wrong state. */
 const strictFlag = z
@@ -43,6 +44,76 @@ const billingProvider = z
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'must be "fake" (no other provider exists yet) or empty' });
     return z.NEVER;
   });
+
+/** A short plain label for the terms version; empty means the default "1". */
+const termsVersion = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    const t = (v ?? "").trim();
+    if (t === "") return "1";
+    if (!/^[A-Za-z0-9._-]{1,40}$/.test(t)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "must be 1 to 40 letters, digits, dots, dashes or underscores" });
+      return z.NEVER;
+    }
+    return t;
+  });
+
+/** Whole days, 1 or more; empty means no purge. */
+const purgeDays = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    const t = (v ?? "").trim();
+    if (t === "") return null;
+    if (!/^\d{1,5}$/.test(t) || Number(t) < 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "must be a whole number of days, 1 or more (leave it unset for no purge)" });
+      return z.NEVER;
+    }
+    return Number(t);
+  });
+
+/** Where reports or complaints go: an email address or an https address. Empty means unset. */
+const contactAddress = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    const t = (v ?? "").trim();
+    if (t === "") return null;
+    if (isEmailAddress(t) || isHttpsAddress(t)) return t;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "must be an email address or an https:// address" });
+    return z.NEVER;
+  });
+
+function isEmailAddress(t: string): boolean {
+  return t.length <= 254 && /^[^\s@<>()[\]"',;:]+@[^\s@<>()[\]"',;:]+\.[^\s@<>()[\]"',;:]+$/.test(t);
+}
+
+function isHttpsAddress(t: string): boolean {
+  if (t.length > 500 || /\s/.test(t)) return false;
+  try {
+    return new URL(t).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why the legal pages may not be published with these settings; empty when they may. Startup refuses
+ * BINHI_LEGAL_PUBLISHED=true unless the approved version (src/server/legal-approved.ts) equals the terms version, so
+ * the text can only go live through a commit that follows the founder's approval. The test bypass skips only that
+ * comparison, and loadConfig honours it only when NODE_ENV is test. Both addresses are needed in every case.
+ */
+export function legalPublicationProblems(i: { published: boolean; termsVersion: string; approvedVersion: string | null; bypass: boolean; reportAddress: string | null; complaintsAddress: string | null }): string[] {
+  if (!i.published) return [];
+  const problems: string[] = [];
+  if (!i.bypass && i.approvedVersion !== i.termsVersion) {
+    problems.push(`BINHI_LEGAL_PUBLISHED: the legal text for terms version "${i.termsVersion}" has not been approved (LEGAL_APPROVED_VERSION in src/server/legal-approved.ts is ${i.approvedVersion === null ? "null" : `"${i.approvedVersion}"`})`);
+  }
+  if (!i.reportAddress) problems.push("BINHI_REPORT_ADDRESS: is required when BINHI_LEGAL_PUBLISHED is true");
+  if (!i.complaintsAddress) problems.push("BINHI_COMPLAINTS_ADDRESS: is required when BINHI_LEGAL_PUBLISHED is true");
+  return problems;
+}
 
 const Env = z.object({
   BINHI_DATABASE_URL: z.string().min(1, "BINHI_DATABASE_URL (or DATABASE_URL) is required"),
@@ -97,6 +168,13 @@ const Env = z.object({
   /** Checkout, the billing portal and the webhook. Ships off. */
   BINHI_BILLING_ENABLED: strictFlag,
   BINHI_BILLING_PROVIDER: billingProvider,
+  /** The legal pages, the sign-up agreement and the terms gate (Task 7). Ships off. */
+  BINHI_LEGAL_PUBLISHED: strictFlag,
+  BINHI_TERMS_VERSION: termsVersion,
+  /** Days after deletion before scripts/purge-deleted.mjs removes an account's content. Unset: no purge. */
+  BINHI_PURGE_AFTER_DAYS: purgeDays,
+  BINHI_REPORT_ADDRESS: contactAddress,
+  BINHI_COMPLAINTS_ADDRESS: contactAddress,
 }).superRefine((e, ctx) => {
   // The same production test as the AI settings: resolveHostDefaults has already turned REPLIT_DEPLOYMENT into NODE_ENV=production.
   if (e.BINHI_BILLING_PROVIDER === "fake" && e.NODE_ENV === "production") {
@@ -160,6 +238,17 @@ export type Config = {
   billingEnabled?: boolean;
   /** The configured provider, whether or not billing is on, so an account deletion can still cancel a subscription made while it was on. */
   billingProvider?: "fake" | null;
+  /**
+   * Legal pages, the sign-up agreement and the terms gate (Task 7). Optional so a Config built by hand (the desktop's)
+   * keeps compiling; absent means off. True only when the approved version matches (or the test bypass is on in tests).
+   */
+  legalPublished?: boolean;
+  /** The current terms version; accounts whose accepted version differs must accept again while legal is published. */
+  termsVersion?: string;
+  /** Days after deletion before the purge removes an account's content; null means no purge. */
+  purgeAfterDays?: number | null;
+  reportAddress?: string | null;
+  complaintsAddress?: string | null;
 };
 
 /**
@@ -203,6 +292,16 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): Config {
   if (e.BINHI_MEDIA_STORAGE === "disk" && !e.BINHI_MEDIA_DIR) {
     throw new Error("BINHI_MEDIA_DIR is required when BINHI_MEDIA_STORAGE=disk");
   }
+  const legalProblems = legalPublicationProblems({
+    published: e.BINHI_LEGAL_PUBLISHED,
+    termsVersion: e.BINHI_TERMS_VERSION,
+    approvedVersion: LEGAL_APPROVED_VERSION,
+    // Exactly "1", and only for automated tests: never in development or production (a Replit deployment is production).
+    bypass: e.NODE_ENV === "test" && (env.BINHI_LEGAL_TEST_BYPASS ?? "").trim() === "1",
+    reportAddress: e.BINHI_REPORT_ADDRESS,
+    complaintsAddress: e.BINHI_COMPLAINTS_ADDRESS,
+  });
+  if (legalProblems.length) throw new Error(`BINHI configuration error: ${legalProblems.join("; ")}`);
   return {
     oauth: loadOAuthConfig(env, e.BINHI_PUBLIC_URL, e.NODE_ENV),
     databaseUrl: e.BINHI_DATABASE_URL,
@@ -225,5 +324,10 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): Config {
     aiEndpoint: resolveEndpoint(env, e.NODE_ENV === "production"),
     billingEnabled: e.BINHI_BILLING_ENABLED,
     billingProvider: e.BINHI_BILLING_PROVIDER,
+    legalPublished: e.BINHI_LEGAL_PUBLISHED,
+    termsVersion: e.BINHI_TERMS_VERSION,
+    purgeAfterDays: e.BINHI_PURGE_AFTER_DAYS,
+    reportAddress: e.BINHI_REPORT_ADDRESS,
+    complaintsAddress: e.BINHI_COMPLAINTS_ADDRESS,
   };
 }

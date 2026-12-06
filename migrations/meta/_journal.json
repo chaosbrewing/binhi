@@ -57,6 +57,13 @@
       "when": 1796576497330,
       "tag": "0007_binhi_billing_events",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796580645463,
+      "tag": "0008_binhi_terms",
+      "breakpoints": true
     }
   ]
 }

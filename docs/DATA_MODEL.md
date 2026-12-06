@@ -6,7 +6,7 @@ tracked in `drizzle.binhi_migrations`. Ownership is explicit on every reachable 
 
 | Table | Purpose | Key columns |
 | --- | --- | --- |
-| `binhi_users` | Accounts | `email` (unique), `password_hash` (scrypt), `deleted_at` |
+| `binhi_users` | Accounts | `email` (unique), `password_hash` (scrypt), `deleted_at`; migration 0008 (nullable, Task 7): `terms_version` and `terms_accepted_at` (the terms version accepted and when), `purged_at` (set when the purge removed a deleted account's content while its row is kept for billing records) |
 | `binhi_sessions` | Server-side sessions | `token_hash` (HMAC of the cookie token), `expires_at`, `last_seen_at` |
 | `binhi_sites` | One website | `owner_id`, `slug` (unique, public path), `document` (jsonb, canonical), `revision`, `source_template_id` / `source_template_version` (provenance, nullable), `live_publication_id`, `deleted_at` |
 | `binhi_site_revisions` | Immutable document snapshots | `(site_id, revision)` unique, `kind` (template/autosave/restore/publish/undo/redo), `summary` (op types), `document` |

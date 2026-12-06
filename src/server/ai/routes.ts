@@ -10,6 +10,7 @@ import { DESIGN_TEMPLATES } from "../../core/templates/library/catalog/designs/i
 import type { PlanId } from "../../core/plans.js";
 import { serverOpenAiModel } from "./openai.js";
 import { AiUsageService, type AiGroup } from "./usage.js";
+import { termsRequiredError, type TermsService } from "../account/terms.js";
 
 /** The whole request, both OpenAI calls included, is cut at this point. Each call has its own 30 s limit. */
 export const REQUEST_TIMEOUT_MS = 70_000;
@@ -20,6 +21,8 @@ interface Deps {
   entitlements: EntitlementService;
   projects: ProjectService;
   usage: AiUsageService;
+  /** Terms acceptance (Task 7). Optional so the desktop, which has no terms, keeps compiling; absent means never required. */
+  terms?: Pick<TermsService, "required">;
   /** Counts, ids and outcomes only: never the key, the sentence, the answers or an email. */
   log: (message: string) => void;
   /** Test seams. Production uses the global fetch and the fixed limit. */
@@ -70,6 +73,8 @@ export function registerAiRoutes(app: FastifyInstance, deps: Deps): void {
   app.post("/api/ai/drafts", { bodyLimit: 16 * 1024 }, async (req, reply) => {
     if (!enabled()) throw new HttpError(403, "AI_DISABLED", "AI drafting is not available.");
     const user = deps.requireUser(req);
+    // Before anything is read or reserved: with the legal pages published, the current terms must be accepted first.
+    if (deps.terms && (await deps.terms.required(user.id))) throw termsRequiredError();
     const parsed = Body.safeParse(req.body ?? {});
     if (!parsed.success) throw badRequest(EMPTY);
     const sentence = parsed.data.sentence.trim();

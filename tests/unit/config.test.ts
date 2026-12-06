@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig, resolveHostDefaults } from "../../src/server/config.js";
+import { legalPublicationProblems, loadConfig, resolveHostDefaults } from "../../src/server/config.js";
+import { LEGAL_APPROVED_VERSION } from "../../src/server/legal-approved.js";
 
 describe("Replit host defaults", () => {
   it("accepts the host database and session secret without changing the input", () => {
@@ -243,5 +244,75 @@ describe("billing settings (Task 6)", () => {
       expect(() => loadConfig({ ...base, NODE_ENV: "production", BINHI_BILLING_ENABLED: "true", BINHI_BILLING_PROVIDER: provider }), provider).toThrow(/BINHI configuration error/);
     }
     expect(loadConfig({ ...base, NODE_ENV: "production" }).billingEnabled).toBe(false);
+  });
+});
+
+describe("legal, terms and purge settings (Task 7)", () => {
+  const base = {
+    BINHI_DATABASE_URL: "postgres://example.invalid/binhi",
+    BINHI_SESSION_SECRET: "test-secret-test-secret-test-secret",
+    BINHI_PUBLIC_URL: "https://binhi.test",
+    NODE_ENV: "test",
+  };
+  const addresses = { BINHI_REPORT_ADDRESS: "reports@binhi.test", BINHI_COMPLAINTS_ADDRESS: "complaints@binhi.test" };
+
+  it("ships off: legal not published, terms version 1, no purge, no addresses", () => {
+    const config = loadConfig(base);
+    expect(config.legalPublished).toBe(false);
+    expect(config.termsVersion).toBe("1");
+    expect(config.purgeAfterDays).toBeNull();
+    expect(config.reportAddress).toBeNull();
+    expect(config.complaintsAddress).toBeNull();
+  });
+
+  it("refuses to publish the legal pages while LEGAL_APPROVED_VERSION is null, even with both addresses set", () => {
+    expect(LEGAL_APPROVED_VERSION).toBeNull();
+    expect(() => loadConfig({ ...base, ...addresses, BINHI_LEGAL_PUBLISHED: "true" })).toThrow(/BINHI configuration error.*BINHI_LEGAL_PUBLISHED.*approved/);
+    expect(() => loadConfig({ ...base, ...addresses, NODE_ENV: "production", BINHI_LEGAL_PUBLISHED: "1" })).toThrow(/BINHI_LEGAL_PUBLISHED/);
+  });
+
+  it("honours the test bypass only when NODE_ENV is test", () => {
+    const on = { ...base, ...addresses, BINHI_LEGAL_PUBLISHED: "true", BINHI_LEGAL_TEST_BYPASS: "1" };
+    expect(loadConfig(on).legalPublished).toBe(true);
+    for (const env of ["development", "production"]) expect(() => loadConfig({ ...on, NODE_ENV: env }), env).toThrow(/BINHI_LEGAL_PUBLISHED/);
+    expect(() => loadConfig({ ...on, REPLIT_DEPLOYMENT: "1" })).toThrow(/BINHI_LEGAL_PUBLISHED/);
+    for (const other of ["true", "yes", "0", ""]) expect(() => loadConfig({ ...on, BINHI_LEGAL_TEST_BYPASS: other }), other).toThrow(/BINHI_LEGAL_PUBLISHED/);
+  });
+
+  it("refuses to publish when either address is unset, bypass or not", () => {
+    const on = { ...base, BINHI_LEGAL_PUBLISHED: "true", BINHI_LEGAL_TEST_BYPASS: "1" };
+    expect(() => loadConfig(on)).toThrow(/BINHI_REPORT_ADDRESS/);
+    expect(() => loadConfig({ ...on, BINHI_REPORT_ADDRESS: "reports@binhi.test" })).toThrow(/BINHI_COMPLAINTS_ADDRESS/);
+    expect(() => loadConfig({ ...on, BINHI_COMPLAINTS_ADDRESS: "complaints@binhi.test", BINHI_REPORT_ADDRESS: "  " })).toThrow(/BINHI_REPORT_ADDRESS/);
+  });
+
+  it("checks publication against the approved version exactly (the startup rule)", () => {
+    const ok = { published: true, termsVersion: "3", approvedVersion: "3", bypass: false, reportAddress: "a@b.test", complaintsAddress: "c@d.test" };
+    expect(legalPublicationProblems(ok)).toEqual([]);
+    expect(legalPublicationProblems({ ...ok, approvedVersion: "2" }).join(" ")).toMatch(/approved/);
+    expect(legalPublicationProblems({ ...ok, approvedVersion: null }).join(" ")).toMatch(/approved/);
+    expect(legalPublicationProblems({ ...ok, approvedVersion: null, bypass: true })).toEqual([]);
+    expect(legalPublicationProblems({ ...ok, published: false, approvedVersion: null, reportAddress: null, complaintsAddress: null })).toEqual([]);
+  });
+
+  it("reads the terms version as a short plain label and refuses anything else", () => {
+    expect(loadConfig({ ...base, BINHI_TERMS_VERSION: " 2026-12 " }).termsVersion).toBe("2026-12");
+    expect(loadConfig({ ...base, BINHI_TERMS_VERSION: "" }).termsVersion).toBe("1");
+    for (const bad of ["a b", "x".repeat(41), "<1>", "1;2"]) expect(() => loadConfig({ ...base, BINHI_TERMS_VERSION: bad }), bad).toThrow(/BINHI_TERMS_VERSION/);
+  });
+
+  it("reads the purge period as whole days of 1 or more; unset means no purge", () => {
+    expect(loadConfig({ ...base, BINHI_PURGE_AFTER_DAYS: "30" }).purgeAfterDays).toBe(30);
+    expect(loadConfig({ ...base, BINHI_PURGE_AFTER_DAYS: " " }).purgeAfterDays).toBeNull();
+    for (const bad of ["0", "-1", "1.5", "thirty", "999999"]) expect(() => loadConfig({ ...base, BINHI_PURGE_AFTER_DAYS: bad }), bad).toThrow(/BINHI_PURGE_AFTER_DAYS/);
+  });
+
+  it("accepts an email address or an https address for reports and complaints, and nothing else", () => {
+    const c = loadConfig({ ...base, BINHI_REPORT_ADDRESS: " reports@binhi.test ", BINHI_COMPLAINTS_ADDRESS: "https://binhi.test/complaints" });
+    expect(c.reportAddress).toBe("reports@binhi.test");
+    expect(c.complaintsAddress).toBe("https://binhi.test/complaints");
+    for (const bad of ["not an address", "http://binhi.test/x", "javascript:alert(1)", "[REPORT ADDRESS]"]) {
+      expect(() => loadConfig({ ...base, BINHI_REPORT_ADDRESS: bad }), bad).toThrow(/BINHI_REPORT_ADDRESS/);
+    }
   });
 });

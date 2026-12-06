@@ -39,6 +39,8 @@ import { AiUsageService } from "./ai/usage.js";
 import { registerAiRoutes } from "./ai/routes.js";
 import { SocialAuth, GRANT_COOKIE, bindingCookie, callbackPath } from "./auth/social.js";
 import { registerSocialRoutes } from "./auth/routes.js";
+import { TermsService } from "./account/terms.js";
+import { buildAccountExport } from "./account/export.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -73,7 +75,7 @@ export interface BinhiApp {
   app: FastifyInstance;
   db: Db;
   sql: Sql;
-  services: { sites: SiteService; assets: AssetService; sessions: SessionService; publish: PublishService; library: LibraryService; projects: ProjectService; brandKits: BrandKitService; templateLibrary: TemplateLibraryService; entitlements: EntitlementService; billing: BillingService };
+  services: { sites: SiteService; assets: AssetService; sessions: SessionService; publish: PublishService; library: LibraryService; projects: ProjectService; brandKits: BrandKitService; templateLibrary: TemplateLibraryService; entitlements: EntitlementService; billing: BillingService; terms: TermsService };
   close(): Promise<void>;
 }
 
@@ -98,6 +100,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   const librarySvc = new LibraryService(db, storage, config.maxUploadBytes);
   const projectSvc = new ProjectService(db, librarySvc, entitlementSvc);
   const brandKitSvc = new BrandKitService(db, librarySvc);
+  const termsSvc = new TermsService(db, config);
 
   const app = Fastify({ logger: deps.logStream ? { stream: deps.logStream, level: "info" } : config.env !== "test", bodyLimit: 6 * 1024 * 1024, trustProxy: true, disableRequestLogging: true });
   const templateLibrarySvc = new TemplateLibraryService({ db, projects: projectSvc, sites: siteSvc, brandKits: brandKitSvc, ...deps.templates, log: (m) => app.log.warn(m) });
@@ -123,6 +126,8 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   const apiLimiter = new RateLimiter(600, 60 * 1000);
   const uploadLimiter = new RateLimiter(60, 10 * 60 * 1000);
   const webhookLimiter = new RateLimiter(WEBHOOK_LIMIT, WEBHOOK_WINDOW_MS);
+  // An export reads every site, project and kit of the account, so a person gets a few every ten minutes, not hundreds.
+  const exportLimiter = new RateLimiter(5, 10 * 60 * 1000);
 
   app.decorateRequest("user", null);
   app.decorateRequest("sessionToken", undefined);
@@ -189,15 +194,23 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   app.post("/api/auth/signup", async (req, reply) => {
     if (!config.allowSignup) throw forbidden("New accounts are not being accepted on this BINHI");
     if (!authLimiter.check(`auth:${req.ip}`)) throw tooMany("Too many attempts. Try again in a few minutes.");
-    const body = Credentials.extend({ displayName: z.string().trim().min(1, "Tell us what to call you").max(80) }).parse(req.body);
+    const body = Credentials.extend({ displayName: z.string().trim().min(1, "Tell us what to call you").max(80), acceptTerms: z.unknown().optional() }).parse(req.body);
+    // With the legal pages published, the sign-up box must be ticked: the page sends the terms version it showed, and only
+    // the current version counts, so a page left open across a version change cannot accept terms the person never saw.
+    // With legal off nothing is recorded, whatever the page sent.
+    const acceptsTerms = termsSvc.published && body.acceptTerms === termsSvc.currentVersion;
+    if (termsSvc.published && !acceptsTerms) {
+      throw new HttpError(400, "TERMS_NOT_ACCEPTED", typeof body.acceptTerms === "string" && body.acceptTerms !== "" ? "The terms have changed since this page was opened. Reload the page and try again." : "Tick the box to agree to the terms before creating your account.");
+    }
     const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email)).limit(1);
     if (existing[0]) throw new HttpError(409, "EMAIL_TAKEN", "An account with that email already exists. Sign in instead.");
     const id = newId("usr");
-    await db.insert(users).values({ id, email: body.email, passwordHash: await hashPassword(body.password), displayName: body.displayName });
+    await db.insert(users).values({ id, email: body.email, passwordHash: await hashPassword(body.password), displayName: body.displayName, ...(acceptsTerms ? { termsVersion: termsSvc.currentVersion, termsAcceptedAt: new Date() } : {}) });
     const session = await sessionsSvc.create(id, req.headers["user-agent"]);
     setSessionCookie(reply, session.token);
     await audit(db, { actorId: id, action: "account.created", ip: req.ip });
-    return { user: { id, email: body.email, displayName: body.displayName } };
+    if (acceptsTerms) await audit(db, { actorId: id, action: "terms.accepted", details: { version: termsSvc.currentVersion, at: "signup" }, ip: req.ip });
+    return { user: { id, email: body.email, displayName: body.displayName }, termsRequired: false };
   });
 
   app.post("/api/auth/login", async (req, reply) => {
@@ -209,7 +222,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
     if (!user || !ok) throw unauthorized("That email and password don't match");
     const session = await sessionsSvc.create(user.id, req.headers["user-agent"]);
     setSessionCookie(reply, session.token);
-    return { user: { id: user.id, email: user.email, displayName: user.displayName } };
+    return { user: { id: user.id, email: user.email, displayName: user.displayName }, termsRequired: await termsSvc.required(user.id) };
   });
 
   app.post("/api/auth/logout", async (req, reply) => {
@@ -221,7 +234,31 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   });
 
   app.get("/api/auth/me", async (req) => {
-    return { user: req.user, signupEnabled: config.allowSignup };
+    // `legal` is null while the legal pages are not published, so the page shows no link, page or checkbox.
+    const legal = termsSvc.published ? { termsVersion: termsSvc.currentVersion, reportAddress: config.reportAddress ?? null, complaintsAddress: config.complaintsAddress ?? null } : null;
+    return { user: req.user, signupEnabled: config.allowSignup, termsRequired: req.user ? await termsSvc.required(req.user.id) : false, legal };
+  });
+
+  /* ------------------------------------------------------- terms and export */
+  app.post("/api/account/terms", async (req) => {
+    const user = requireUser(req);
+    if (!termsSvc.published) throw new HttpError(409, "LEGAL_NOT_PUBLISHED", "There are no terms to accept.");
+    const body = z.object({ version: z.unknown() }).parse(req.body ?? {});
+    if (typeof body.version !== "string" || !(await termsSvc.accept(user.id, body.version))) {
+      throw new HttpError(400, "TERMS_VERSION_MISMATCH", "The terms have changed since this page was opened. Reload the page and try again.");
+    }
+    await audit(db, { actorId: user.id, action: "terms.accepted", details: { version: body.version, at: "accept" }, ip: req.ip });
+    return { ok: true, termsRequired: false };
+  });
+
+  // Not gated by the terms: a person who does not accept them can still take their data and delete the account.
+  app.get("/api/account/export", async (req, reply) => {
+    const user = requireUser(req);
+    if (!exportLimiter.check(`export:${user.id}`)) throw tooMany("You have exported your data several times in the last few minutes. Try again later.");
+    const data = await buildAccountExport({ db, sites: siteSvc, projects: projectSvc, brandKits: brandKitSvc, library: librarySvc, assets: assetSvc, templateLibrary: templateLibrarySvc, publicUrl: config.publicUrl }, user.id);
+    reply.header("Cache-Control", "no-store");
+    reply.header("Content-Disposition", `attachment; filename="binhi-export-${data.exportedAt.slice(0, 10)}.json"`);
+    return reply.type("application/json; charset=utf-8").send(JSON.stringify(data, null, 2));
   });
 
   app.delete("/api/auth/account", async (req, reply) => {
@@ -417,8 +454,8 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   /* ------------------------------------------------- creative studio (Phase 1) */
   registerCreativeRoutes(app, { requireUser, sites: siteSvc, assets: assetSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc });
   registerTemplateLibraryRoutes(app, { requireUser, library: templateLibrarySvc, previewCsp });
-  await registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc, billing: billingSvc, config, display: deps.planDisplay ?? PLAN_DISPLAY, webhookLimiter, log: (m) => app.log.info(m) });
-  registerAiRoutes(app, { requireUser, config, entitlements: entitlementSvc, projects: projectSvc, usage: new AiUsageService(db), log: (m) => app.log.info(m), fetchImpl: deps.aiFetchImpl, requestTimeoutMs: deps.aiRequestTimeoutMs });
+  await registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc, billing: billingSvc, terms: termsSvc, config, display: deps.planDisplay ?? PLAN_DISPLAY, webhookLimiter, log: (m) => app.log.info(m) });
+  registerAiRoutes(app, { requireUser, config, entitlements: entitlementSvc, terms: termsSvc, projects: projectSvc, usage: new AiUsageService(db), log: (m) => app.log.info(m), fetchImpl: deps.aiFetchImpl, requestTimeoutMs: deps.aiRequestTimeoutMs });
 
   /* ------------------------------------------------------------- client SPA */
   // Built client: dist/client next to dist/server, or (when running from source) ../../dist/client.
@@ -438,7 +475,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
     app,
     db,
     sql,
-    services: { sites: siteSvc, assets: assetSvc, sessions: sessionsSvc, publish: publishSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc, templateLibrary: templateLibrarySvc, entitlements: entitlementSvc, billing: billingSvc },
+    services: { sites: siteSvc, assets: assetSvc, sessions: sessionsSvc, publish: publishSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc, templateLibrary: templateLibrarySvc, entitlements: entitlementSvc, billing: billingSvc, terms: termsSvc },
     async close() {
       await app.close();
       if (created) await created.sql.end();

@@ -22,6 +22,15 @@ export const users = pgTable(
     displayName: text("display_name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    /** When the account accepted the terms version below (Task 7). Null: never accepted (every account before the legal pages existed). */
+    termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
+    /** The BINHI_TERMS_VERSION the account accepted. The terms are required again whenever this differs from the current version. */
+    termsVersion: text("terms_version"),
+    /**
+     * When the purge for deleted accounts removed this account's content (Task 7). The row itself is kept, anonymised, only
+     * while billing records that point at it are kept (KEEP_BILLING_RECORDS); otherwise the purge deletes the row.
+     */
+    purgedAt: timestamp("purged_at", { withTimezone: true }),
   },
   (t) => ({ emailIdx: uniqueIndex("binhi_users_email_idx").on(t.email) }),
 );
