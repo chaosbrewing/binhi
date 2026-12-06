@@ -635,6 +635,15 @@ label {
   border-radius: var(--radius-lg);
   padding: 18px;
 }
+.before-you-pay {
+  margin: 16px 0 28px;
+}
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
 
 /* ---- editor layout ---- */
 .editor {

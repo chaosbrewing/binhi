@@ -3,7 +3,7 @@ import type { TemplateCard } from "../core/templates/library/card.js";
 import type { BrandBindings } from "../core/templates/library/catalog/designs/types.js";
 import type { BrandKitDocument, DesignDocument, PhotoProjectDocument, ProjectKind } from "../core/creative/index.js";
 import type { AuthMethods, OAuthIntent, ProviderStatus, SocialProvider } from "../core/auth.js";
-import type { PlanId, PlanLimits } from "../core/plans.js";
+import type { PaidPlanId, PlanId, PlanLimits } from "../core/plans.js";
 
 export class ApiError extends Error {
   constructor(
@@ -226,6 +226,10 @@ export const api = {
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout"),
   plan: () => request<PlanSummary>("GET", "/api/account/plan"),
   aiStatus: () => request<AiStatus>("GET", "/api/ai/status"),
+  /** Whether billing is on for this deployment (Task 6). Off by default; a failure counts as off. */
+  billingStatus: () => request<{ enabled: boolean }>("GET", "/api/billing/status"),
+  checkout: (plan: PaidPlanId, renewalConfirmed: boolean) => request<{ url: string }>("POST", "/api/billing/checkout", { plan, renewalConfirmed }),
+  portal: () => request<{ url: string }>("POST", "/api/billing/portal"),
   aiDraft: (sentence: string, signal?: AbortSignal) => request<{ projectId: string; remaining: number }>("POST", "/api/ai/drafts", { sentence }, { signal }),
   deleteAccount: (password?: string) => request<{ ok: true }>("DELETE", "/api/auth/account", password ? { password } : undefined),
   templates: () => request<{ templates: TemplateSummary[] }>("GET", "/api/templates"),

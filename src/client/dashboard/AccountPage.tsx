@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError, type PlanSummary } from "../api.js";
 import type { AuthMethods, SocialProvider } from "../../core/auth.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { OAuthCallbackNotice } from "../auth/OAuthCallbackNotice.js";
 import { Logo } from "../components/Logo.js";
 import { PlanUsage } from "./PlanUsage.js";
+import { BillingGate } from "../billing/BillingSection.js";
 import { HelpMenu } from "../onboarding/HelpMenu.js";
 import { clearPrefs } from "../templates/prefs.js";
 import "../auth/social-auth.css";
@@ -13,6 +14,7 @@ import "../auth/social-auth.css";
 export function AccountPage() {
   const { user, setUser } = useAuth();
   const nav = useNavigate();
+  const billingReturn = new URLSearchParams(useLocation().search).get("billing");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -200,6 +202,7 @@ export function AccountPage() {
           )}
         </section>
         <PlanUsage data={plan} error={planError} onRetry={() => void loadPlan()} />
+        <BillingGate notice={billingReturn} />
         <section className="danger-zone">
           <h2>Delete account</h2>
           <p className="muted">Deleting your account removes every website, image, revision and published page, plus your photo projects, designs, templates, brand kits and asset library. Published sites go offline immediately.</p>
