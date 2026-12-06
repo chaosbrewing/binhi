@@ -63,11 +63,14 @@ export async function registerBillingRoutes(app: FastifyInstance, deps: Deps): P
     return { plan, limits, usage };
   });
 
-  // What the account page needs to decide whether to show "Change plan" and "Manage billing". Reads nothing.
+  // What the account page needs to decide whether to show "Change plan" and "Manage billing". Reads nothing while billing is off.
   app.get("/api/billing/status", async (req, reply) => {
-    deps.requireUser(req);
+    const user = deps.requireUser(req);
     reply.header("Cache-Control", "no-store");
-    return { enabled: enabled() };
+    // `subscribed` lets the page offer "Change plan" only to an account without a live subscription. It is false
+    // without reading anything while billing is off.
+    const on = enabled();
+    return { enabled: on, subscribed: on ? await billing.hasLiveSubscription(user.id) : false };
   });
 
   app.post("/api/billing/checkout", async (req) => {
@@ -80,6 +83,11 @@ export async function registerBillingRoutes(app: FastifyInstance, deps: Deps): P
     }
     if (body.renewalConfirmed !== true) {
       throw new HttpError(400, "RENEWAL_NOT_CONFIRMED", "Confirm that you understand the plan renews until you cancel before continuing to payment.");
+    }
+    // A second checkout would create a second subscription at the provider that BINHI's one row per account cannot
+    // track, cancel on deletion, or tell apart from the first. Changing plan happens in the provider's portal.
+    if (await billing.hasLiveSubscription(user.id)) {
+      throw new HttpError(409, "ALREADY_SUBSCRIBED", "You already have a subscription. Use Manage billing to change your plan.");
     }
     let url: string;
     try {

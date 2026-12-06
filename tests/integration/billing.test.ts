@@ -433,7 +433,7 @@ describe("billing routes with billing off (the shipped default)", () => {
     const s = await sessionFor(off);
     const res = await api(off.app, s).get("/api/billing/status");
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ enabled: false });
+    expect(res.json()).toEqual({ enabled: false, subscribed: false });
     expect(res.headers["cache-control"]).toBe("no-store");
     expect((await api(off.app, null).get("/api/billing/status")).statusCode).toBe(401);
   });
@@ -480,7 +480,7 @@ describe("checkout and portal with billing on", () => {
 
   it("reports enabled in the status", async () => {
     const s = await sessionFor(on);
-    expect((await api(on.app, s).get("/api/billing/status")).json()).toEqual({ enabled: true });
+    expect((await api(on.app, s).get("/api/billing/status")).json()).toEqual({ enabled: true, subscribed: false });
   });
 
   it("returns the provider's payment address, and builds the return addresses from the configured public URL only", async () => {
@@ -522,6 +522,89 @@ describe("checkout and portal with billing on", () => {
     await api(on.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: false });
     expect(await on.db.select().from(subscriptions)).toHaveLength(0);
     expect(provider.checkouts).toHaveLength(0);
+  });
+
+  describe("an account that already has a subscription (fix round 1)", () => {
+    async function withRow(status: "active" | "past_due" | "canceled", extra: { cancelAtPeriodEnd?: boolean } = {}) {
+      const s = await sessionFor(on);
+      await on.sql`insert into binhi_subscriptions (id, user_id, plan, status, provider, provider_customer_id, provider_subscription_id, cancel_at_period_end, last_event_at) values (${newId("sub")}, ${s.user.id}, 'plus', ${status}, 'fake', 'cus_first', 'sub_first', ${extra.cancelAtPeriodEnd === true}, now())`;
+      return s;
+    }
+    const checkout = (s: Session, plan = "pro", renewalConfirmed: unknown = true) => api(on.app, s).post("/api/billing/checkout", { plan, renewalConfirmed });
+    const rowOf = async (id: string) => (await on.db.select().from(subscriptions).where(eq(subscriptions.userId, id)))[0];
+
+    it.each([
+      ["active", {}],
+      ["past_due", {}],
+      ["active and set to end at the period end", { cancelAtPeriodEnd: true }],
+    ] as const)("refuses a second checkout with 409 ALREADY_SUBSCRIBED when the subscription is %s, and the provider is not called", async (name, extra) => {
+      const status = name.startsWith("past_due") ? "past_due" : "active";
+      const s = await withRow(status, extra);
+      const before = await rowOf(s.user.id);
+      for (const plan of ["plus", "pro"]) {
+        const res = await checkout(s, plan);
+        expect(res.statusCode, `${name} ${plan}`).toBe(409);
+        expect(res.json().error.code).toBe("ALREADY_SUBSCRIBED");
+        expect(res.json().error.message).toMatch(/Manage billing/);
+      }
+      expect(provider.checkouts).toHaveLength(0);
+      expect(await rowOf(s.user.id)).toEqual(before);
+      expect(await on.db.select().from(billingEvents)).toHaveLength(0);
+    });
+
+    it("lets a canceled subscription buy again: the provider is called once", async () => {
+      const s = await withRow("canceled");
+      const res = await checkout(s, "pro");
+      expect(res.statusCode).toBe(200);
+      expect(provider.checkouts.map((c) => c.plan)).toEqual(["pro"]);
+    });
+
+    it("lets an account with no subscription row buy: the provider is called once", async () => {
+      const s = await sessionFor(on);
+      expect(await rowOf(s.user.id)).toBeUndefined();
+      expect((await checkout(s, "plus")).statusCode).toBe(200);
+      expect(provider.checkouts.map((c) => c.plan)).toEqual(["plus"]);
+    });
+
+    it("keeps the order of the other checks: sign-in, enabled, disclosure and renewal are decided before this one", async () => {
+      const s = await withRow("active");
+      // Not confirmed: 400 comes first, even for a subscribed account.
+      const unconfirmed = await checkout(s, "pro", false);
+      expect(unconfirmed.statusCode).toBe(400);
+      expect(unconfirmed.json().error.code).toBe("RENEWAL_NOT_CONFIRMED");
+      // Signed out: 401 first.
+      expect((await api(on.app, null).post("/api/billing/checkout", { plan: "pro", renewalConfirmed: true })).statusCode).toBe(401);
+      // Disclosure incomplete: 409 DISCLOSURE_INCOMPLETE first, not ALREADY_SUBSCRIBED.
+      const gap = await testApp({ ...billingOn }, { billingProvider: provider, planDisplay: withNull("pro", "price"), truncate: false });
+      try {
+        const res = await api(gap.app, s).post("/api/billing/checkout", { plan: "pro", renewalConfirmed: true });
+        expect(res.json().error.code).toBe("DISCLOSURE_INCOMPLETE");
+      } finally {
+        await gap.close();
+      }
+      expect(provider.checkouts).toHaveLength(0);
+    });
+
+    it("never refuses another account because of this account's subscription", async () => {
+      await withRow("active");
+      const other = await sessionFor(on);
+      expect((await checkout(other, "plus")).statusCode).toBe(200);
+    });
+
+    it("tells the page whether the account is subscribed, in the status answer", async () => {
+      const none = await sessionFor(on);
+      expect((await api(on.app, none).get("/api/billing/status")).json()).toEqual({ enabled: true, subscribed: false });
+      for (const [status, subscribed] of [["active", true], ["past_due", true], ["canceled", false]] as const) {
+        await on.sql`truncate binhi_subscriptions`;
+        const s = await withRow(status);
+        expect((await api(on.app, s).get("/api/billing/status")).json(), status).toEqual({ enabled: true, subscribed });
+      }
+    });
+
+    it("leaves the plan endpoint's fields exactly as they were for a subscribed account", async () => {
+      const s = await withRow("active");
+      expect(Object.keys((await api(on.app, s).get("/api/account/plan")).json()).sort()).toEqual(["limits", "plan", "usage"]);
+    });
   });
 
   it.each(["price", "currency", "tax", "period"] as const)("refuses with 409 DISCLOSURE_INCOMPLETE while the plan's %s is null, even when the renewal is confirmed, and the provider is not called", async (field) => {

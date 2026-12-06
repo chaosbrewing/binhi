@@ -113,6 +113,16 @@ export class BillingService {
     return row ?? null;
   }
 
+  /**
+   * True when the account's subscription row is `active` or `past_due`: the person is still subscribed (or owes a
+   * payment) and plan changes go through the provider's portal, not through a second checkout. A `canceled` row or no
+   * row means a checkout may start.
+   */
+  async hasLiveSubscription(userId: string): Promise<boolean> {
+    const row = await this.subscriptionFor(userId);
+    return row !== null && (row.status === "active" || row.status === "past_due");
+  }
+
   async startCheckout(i: { userId: string; email: string; plan: PaidPlanId; successUrl: string; cancelUrl: string }): Promise<{ url: string }> {
     return this.need().createCheckout(i);
   }
