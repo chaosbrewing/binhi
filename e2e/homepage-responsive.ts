@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { dismissWelcome } from "./onboarding-helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -76,6 +77,7 @@ async function main() {
 
       await page.goto(`${base}/`, { waitUntil: "networkidle" });
       await page.getByRole("heading", { name: /What will you create today/i }).waitFor();
+      await dismissWelcome(page);
 
       const metrics = await page.evaluate(() => {
         const main = document.querySelector<HTMLElement>(".studio-home-main");
