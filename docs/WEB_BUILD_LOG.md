@@ -20,6 +20,22 @@ Branch `web/parity-ai-subs-001`, worktree `C:\Users\hello\binhi-web-parity`. Loc
 | 0 | desktop `8e48c28` | desktop baseline: `test:desktop` (journey) | exit 0, 29 PASS lines, 0 FAIL, 0 blocked network requests |
 | 0 | desktop `8e48c28` | desktop baseline: `test:desktop:phase3` | exit 0, 12 of 12 |
 | 0 | desktop `8e48c28` | desktop baseline: `test:desktop:a11y` | exit 0, 24 page scans, 0 findings (automation only, not a WCAG claim) |
+| 1 | `84cb3d7` | `git cherry-pick 36baa7f` | applied with no conflict; `package.json` and `package-lock.json` are exactly the commit's (`@fastify/static` 10.1.7 in both) |
+| 1 | `84cb3d7` | `npm ci` (lock changed) | exit 0 |
+| 1 | `84cb3d7` | `npx vitest run tests/unit/safe-filename.test.ts tests/integration/assets.test.ts tests/integration/creative.test.ts` | 42 of 42, 3 files |
+| 1 | `84cb3d7` | literal brief inputs through `safeFilename` (throwaway `node` call, not committed): `evil.exe`, `a.png.exe`, `CON` with `.png` | `evil.png`, `a.png`, `_CON.png` |
+| 1 | `84cb3d7` | `npm run typecheck` | exit 0 |
+| 1 | `84cb3d7` | `npm run build` | exit 0 |
+| 1 | `84cb3d7` | `npm run db:compat` | exit 0 (prints "REVIEW REQUIRED (annotated)" for migrations 0001, 0002, 0004; these are older, already-annotated migrations; Task 1 adds none) |
+| 1 | `84cb3d7` | `npm test`, PostgreSQL 14.25 | 337 of 337, 32 files (81 s); Task 0 had 312 of 312 in 31 files, the difference is the 25 new tests of this commit |
+| 1 | `84cb3d7` | `npm run test:e2e`, run 1 | **failed** in the keyboard-only journey: the edited heading did not render within 8 s, and then the failure message's own read of `#c-text` timed out at 30 s (`TimeoutError`, `e2e/run.ts:142`). Cause not investigated; nothing in this commit touches the editor. Run 2 passed, so treat the keyboard journey as possibly flaky on this PC |
+| 1 | `84cb3d7` | `npm run test:e2e`, run 2, same command, nothing else running | exit 0, 15 steps passed |
+| 1 | `84cb3d7` | `npm run test:e2e:studio` | exit 0, 21 checks passed |
+| 1 | `84cb3d7` vs desktop `8e48c28` and `4334cc6` | `git diff <desktop> HEAD -- src/server/assets/images.ts` | empty against both (0 lines) |
+| 1 | `84cb3d7` vs desktop `8e48c28` and `4334cc6` | `@fastify/static` in `package.json` and `package-lock.json` | `10.1.7` in both files at web `84cb3d7`, desktop `4334cc6` and desktop `8e48c28`. `package.json` as a whole differs from desktop only in `version` (0.1.0 vs 0.1.5) and the `desktop:*` and `test:desktop*` scripts. `package-lock.json` differs in the same version line and in one hoisted `semver` 7.8.5 entry under `fastify` |
+| 1 | `84cb3d7` on desktop `8e48c28` | `git apply --3way` of this commit's patch in the scratch worktree | applied "cleanly" and left the tree unchanged (`git status --short` empty): the same content is already on the desktop branch. The suites below therefore ran on the unmodified desktop `8e48c28` |
+| 1 | desktop `8e48c28` | `desktop:build`, `desktop:stage` | exit 0, exit 0 |
+| 1 | desktop `8e48c28` | `test:desktop:db` with the two accommodations (LF `electron-builder.yml`, `--no-file-parallelism --testTimeout=180000 --hookTimeout=180000`), run by hand, not through `desktop-check.sh` | 214 of 214, 19 files (829 s of test time, 14 minutes wall). Scratch worktree clean at `8e48c28` afterwards |
 
 ## Environment
 
@@ -100,3 +116,10 @@ The first clean baseline did not pass the database suite as the brief's plain co
 - `npm run build` produced `dist/` (git-ignored). `git status` stayed clean after every web check.
 - The prior evidence folder `C:\Users\hello\binhi-evidence\BINHI-AI-001\` was read, not changed. Its disposable server used port 54329 and a scratchpad data directory; this one uses port 54339 and `C:\Users\hello\binhi-web-pgdata`.
 - The desktop-check apply and discard steps were tried once with this file's own patch: `git apply --3way` printed "Falling back to direct application" for the new file and staged it; `git checkout -- .` left it staged; `git reset --hard HEAD && git clean -fd` returned the scratch worktree to clean `8e48c28`. The nine-step suite run itself was not repeated with a patch in Task 0; its baseline is the table above.
+
+## Task 1 notes
+
+- The brief names three expectations. In the committed tests, `evil.exe` holding PNG bytes is covered literally (`tests/integration/assets.test.ts:49`, `creative.test.ts:20`, `safe-filename.test.ts` row 11). `a.png.exe` and `CON` are not literal test inputs: the tests use `evil.png.exe` (stores as `evil.png`), `con.png` (stores as `_con.png`) and `LPT1` (stores as `_LPT1.jpg`), which exercise the same code paths. The three literal inputs were checked once with a throwaway call (table above); no test was added, because this task is a cherry-pick.
+- Desktop check scope for Task 1 followed the brief: the unchanged desktop code already holds this commit, so only `desktop:build`, `desktop:stage` and `test:desktop:db` were run. `typecheck`, `desktop:typecheck`, `test:unit`, `test:desktop`, `test:desktop:phase3` and `test:desktop:a11y` were not rerun for this task. `desktop-check.sh` was not used.
+- `npm ci` at `84cb3d7` reported 11 vulnerabilities (7 moderate, 4 high); Task 0 reported 13 at `c420b60`. The drop is consistent with the four `@fastify/static` advisories this commit clears (not verified advisory by advisory). Not acted on further.
+- Checks ran on code commit `84cb3d7`. The commit that adds these log rows changes only `docs/WEB_BUILD_LOG.md`; no code file differs between it and `84cb3d7`.
