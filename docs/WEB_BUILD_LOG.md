@@ -1,0 +1,92 @@
+# BINHI Web build log (BINHI-WEB-001)
+
+Branch `web/parity-ai-subs-001`, worktree `C:\Users\hello\binhi-web-parity`. Local only: nothing is pushed, merged, published or deployed. One row per check, newest last. A failing or retried check is recorded as it happened.
+
+## Results
+
+| Task | commit | check | result |
+|---|---|---|---|
+| 0 | `c420b60` | `npm ci` | exit 0 (13 audit findings reported, not acted on) |
+| 0 | `c420b60` | `npm run typecheck` | exit 0 |
+| 0 | `c420b60` | `npm run test:unit` | 217 of 217, 24 files |
+| 0 | `c420b60` | `npm run build` | exit 0 |
+| 0 | `c420b60` | `npm test` with `BINHI_TEST_DATABASE_URL` set, PostgreSQL 14.25 | 312 of 312, 31 files (335 s) |
+| 0 | desktop `8e48c28` | desktop baseline: `typecheck`, `desktop:typecheck` | exit 0, exit 0 |
+| 0 | desktop `8e48c28` | desktop baseline: `test:unit` | 435 of 435, 34 files |
+| 0 | desktop `8e48c28` | desktop baseline: `desktop:build`, `desktop:stage` | exit 0, exit 0 |
+| 0 | desktop `8e48c28` | desktop baseline: `test:desktop:db`, run 1 (default limits) | **212 of 214, 2 failed**: the CRLF test and one 30 s timeout (see Desktop baseline findings). 10 minutes |
+| 0 | desktop `8e48c28` | `test:desktop:db`, run 2, same command, nothing else of mine running | **185 of 214, 29 failed**: 28 timeouts (26 at 30 s, 1 at 120 s, 1 at 240 s) and the CRLF test. 36 minutes |
+| 0 | desktop `8e48c28` | `test:desktop:db`, run 3, with the two accommodations below | 214 of 214, 19 files, 24 minutes |
+| 0 | desktop `8e48c28` | desktop baseline: `test:desktop` (journey) | exit 0, 29 PASS lines, 0 FAIL, 0 blocked network requests |
+| 0 | desktop `8e48c28` | desktop baseline: `test:desktop:phase3` | exit 0, 12 of 12 |
+| 0 | desktop `8e48c28` | desktop baseline: `test:desktop:a11y` | exit 0, 24 page scans, 0 findings (automation only, not a WCAG claim) |
+
+## Environment
+
+| Item | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Machine | developer PC, Windows 11 Pro, 8 GB, free memory 1.2 to 1.4 GB while working, Defender running, other Claude sessions active |
+| Node | v26.13.1 |
+| npm | 12.2.3 |
+| PostgreSQL | 14.25 (`C:\Program Files\PostgreSQL\14`); CI and the production plan use 16 |
+| Test database | `binhi_web_test`, user `binhi` (superuser, trust auth), `127.0.0.1:54339`, data directory `C:\Users\hello\binhi-web-pgdata\data` (outside every repo) |
+| Web worktree HEAD at Task 0 | `c420b60` |
+| Scratch desktop worktree | `C:\Users\hello\binhi-web-desktopcheck`, detached at `8e48c28` (tip of `desktop/ai-draft-001`, package version 0.1.5), `core.autocrlf=true` |
+| Smart App Control | read only: registry `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`, value `VerifiedAndReputablePolicyState` = 0 (Off) at 2026-12-06 20:22 local. Nothing was changed. The Electron suites ran from source (no installer), as in BINHI-AI-001 |
+
+### Node mismatch
+
+The project targets Node 22 (`.github/workflows/ci.yml`, `.replit`, README). This PC has Node 26.13.1. `package.json` says `"node": ">=22"`, so npm did not warn. Node was not changed. No web or desktop check failed because of it. What can be seen in the logs: Node prints `DEP0205` (`module.register()` is deprecated) and Fastify prints `FSTDEP023`; both are warnings only. Nothing here proves that a result on Node 26 equals a result on Node 22. CI on Node 22 stays the authority. npm 12 also blocked the install scripts of three `esbuild` copies (web) and `electron-winstaller` (desktop); no check needed them.
+
+## Disposable PostgreSQL (restart and run the web tests)
+
+Loopback only, one port, nothing shared with the PostgreSQL service on port 5432 (left alone). Never pipe `pg_ctl` output: it hangs the shell, so send it to a file.
+
+```bash
+B="/c/Program Files/PostgreSQL/14/bin"; D=/c/Users/hello/binhi-web-pgdata
+# first time only
+"$B/initdb.exe" -D "$(cygpath -w $D/data)" -U binhi -A trust -E UTF8 --locale=C > $D/initdb.log 2>&1
+# start (the data directory already exists, so only this is needed again)
+"$B/pg_ctl.exe" -D "$(cygpath -w $D/data)" -l "$(cygpath -w $D/server.log)" -o "-p 54339 -c listen_addresses=127.0.0.1" -w start > $D/start.out 2>&1
+"$B/createdb.exe" -h 127.0.0.1 -p 54339 -U binhi binhi_web_test      # first time only; "already exists" afterwards is fine
+# run the web tests (from C:\Users\hello\binhi-web-parity)
+BINHI_TEST_DATABASE_URL=postgres://binhi@127.0.0.1:54339/binhi_web_test npm test
+# e2e scripts need the same variable, for example: npm run test:e2e:studio
+# stop
+"$B/pg_ctl.exe" -D "$(cygpath -w $D/data)" -m fast -w stop > $D/stop.out 2>&1
+```
+
+The same steps are in `C:\Users\hello\binhi-web-pgdata-scripts\pg.sh` (`init`, `start`, `stop`, `status`, `url`); that folder is outside the repo and not committed. `npm test` takes about 5.5 minutes here (335 s). If the shell moves it to the background, wait for it; do not start a second copy against the same database.
+
+The test helper refuses any database whose name does not look like a test database, and any that equals `BINHI_DATABASE_URL` or `DATABASE_URL` (`tests/test-database.ts`). The URL above has `test` in its name.
+
+## Desktop check (used in Tasks 1 to 4)
+
+Purpose: show that web code shared with BINHI Desktop still passes the desktop suites. The scratch worktree is never committed to; every check ends with it back at the clean desktop commit.
+
+1. Commit the task in the web worktree, then write its patch outside the repo: `git format-patch -1 --stdout > <scratchpad>/task-N.patch`. Use `git diff --cached --binary` instead if the change is not committed yet.
+2. In `C:\Users\hello\binhi-web-desktopcheck` confirm it is clean and on the desktop tip: `git status --short` prints nothing and `git rev-parse --short HEAD` equals `git rev-parse --short desktop/ai-draft-001` (`8e48c28` at Task 0). If the desktop branch has moved, `git checkout --detach desktop/ai-draft-001` there and redo steps 4 and 5 of this list on the new base. Never check out `desktop/ai-draft-001` itself in this worktree: another worktree holds it.
+3. Apply: `git apply --3way <scratchpad>/task-N.patch`. If it does not apply, stop and report it as a finding; do not edit the desktop files by hand to make it fit. `--3way` also stages the result.
+4. If the patch changes `package.json` or `package-lock.json`, run `npm ci` there; if it changes `desktop/` dependencies run `npm run desktop:tools`.
+5. Run `bash /c/Users/hello/binhi-web-pgdata-scripts/desktop-check.sh <scratchpad>/desktopcheck-task-N`. It runs, in this order, with one log per step: `npm run typecheck`, `npm run desktop:typecheck`, `npm run test:unit`, `npm run desktop:build`, `npm run desktop:stage`, `npm run test:desktop:db -- --no-file-parallelism --testTimeout=180000 --hookTimeout=180000`, `npm run test:desktop`, `npm run test:desktop:phase3`, `npm run test:desktop:a11y`, then writes `summary.txt`. It takes about 45 minutes on this PC and must run in the background with nothing else heavy running (see findings). `desktop:build` and `desktop:stage` are not in the Task 0 brief but the Electron suites refuse to start without them, and they must be rerun after every patch because the desktop app serves the built client.
+6. Record in this file one row per task: the web commit hash, the desktop base hash, and the pass counts from `summary.txt` (unit tests, database tests, journey PASS lines, phase 3, accessibility scans). A failure is recorded as it happened; rerun once with nothing else running and record both.
+7. Discard the change: `git reset --hard HEAD && git clean -fd` in the scratch worktree, then check `git status --short` prints nothing. The brief said `git checkout -- .`; that is not enough, because `git apply --3way` stages the change and `git checkout -- .` restores the working files from the index, so the patch would stay. The scratch worktree is disposable and holds no other work, which is why the hard reset is acceptable there and only there.
+
+Expected baseline for the comparison (desktop `8e48c28`, no patch): unit 435 of 435 in 34 files; database tests 214 of 214 in 19 files; journey 29 PASS lines, 0 blocked network requests; phase 3 12 of 12; accessibility 24 scans, 0 findings.
+
+## Desktop baseline findings (not hidden)
+
+The first clean baseline did not pass the database suite as the brief's plain command runs it.
+
+1. **CRLF in `electron-builder.yml`.** `tests/desktop/package-layout.test.ts` matches the file with a pattern that needs LF. A fresh Windows checkout with `core.autocrlf=true` writes CRLF, so the test fails on every fresh worktree. This is the same failure BINHI-AI-001 recorded. The committed file has LF. The check rewrites the file with the bytes of `git show HEAD:electron-builder.yml` (SHA-256 `debb51f743401826a284c9a74ddac2f95b15ae4837e37cd6bc1af91eea773fd5`, equal to the committed bytes) for the database suite only and then restores the checked-out form. `git status` shows the file as modified during that run, with no content difference. This is a defect of the desktop test on Windows checkouts; it is not fixed here.
+2. **Timeouts under load.** The default per-test limit is 30 s. On this 8 GB PC (free memory about 1.3 GB, Defender scanning) Electron-launching tests exceed it. Run 1 had one timeout (`tests/desktop/reliability.test.ts`, "works without an account"). Run 2, repeated with nothing of mine running, had 28 timeouts in 5 files (backup-phase2, data-transfer, phase3-reliability, project-package, reliability) and took 36 minutes. Run 3 with `--no-file-parallelism --testTimeout=180000 --hookTimeout=180000` passed 214 of 214. The failures are time limits, not assertion failures, but they are not proven to be only that: no failing test was inspected beyond its error line. BINHI-AI-001 and BINHI-BRAND-001 recorded the same limit.
+3. Run 1 and run 2 used the unchanged `npm run test:desktop:db`; only run 3 used the accommodations. All three outcomes are in the table.
+4. `test:desktop`, `test:desktop:phase3` and `test:desktop:a11y` passed on the first try. The first full baseline pass (typecheck to a11y) took 23 minutes of wall time with the database suite included.
+
+## Local findings from the web checks
+
+- `npm test` (web, PostgreSQL 14.25) printed Fastify `FSTDEP023` deprecation warnings (`disableRequestLogging`); no failures.
+- `npm run build` produced `dist/` (git-ignored). `git status` stayed clean after every web check.
+- The prior evidence folder `C:\Users\hello\binhi-evidence\BINHI-AI-001\` was read, not changed. Its disposable server used port 54329 and a scratchpad data directory; this one uses port 54339 and `C:\Users\hello\binhi-web-pgdata`.
+- The desktop-check apply and discard steps were tried once with this file's own patch: `git apply --3way` printed "Falling back to direct application" for the new file and staged it; `git checkout -- .` left it staged; `git reset --hard HEAD && git clean -fd` returned the scratch worktree to clean `8e48c28`. The nine-step suite run itself was not repeated with a patch in Task 0; its baseline is the table above.
