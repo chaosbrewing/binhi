@@ -478,7 +478,8 @@ try {
   await page.goto(`${base}/studio/design/${brandedId}`);
   await page.locator(".design-stage").waitFor();
   await page.getByLabel("Template name").fill("My saved layout");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  // The design editor toolbar has had its own "Save" (Ctrl+S) since Task 2, so scope this to the Properties panel's save-as-template button.
+  await page.getByLabel("Properties").getByRole("button", { name: "Save", exact: true }).click();
   await page.getByText("Template \"My saved layout\" saved").waitFor();
   await page.goto(`${base}/templates`);
   const mine = page.getByRole("list", { name: "Your design templates" });

@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { dismissWelcome } from "./onboarding-helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -71,11 +72,14 @@ async function main() {
         if (key === "GET /api/projects?kind=design-template") return route.fulfill(jsonResponse({ projects: mockState.designTemplates }));
         if (key === "GET /api/templates") return route.fulfill(jsonResponse({ templates: mockState.templates }));
         if (key === "POST /api/auth/logout") return route.fulfill(jsonResponse({ ok: true }));
+        // What the real server answers while AI drafting ships off (Task 5).
+        if (key === "GET /api/ai/status") return route.fulfill(jsonResponse({ enabled: false, plan: "free", used: 0, limit: 0 }));
         return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: { code: "NOT_FOUND", message: key } }) });
       });
 
       await page.goto(`${base}/`, { waitUntil: "networkidle" });
       await page.getByRole("heading", { name: /What will you create today/i }).waitFor();
+      await dismissWelcome(page);
 
       const metrics = await page.evaluate(() => {
         const main = document.querySelector<HTMLElement>(".studio-home-main");

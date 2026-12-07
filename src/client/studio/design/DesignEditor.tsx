@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { DRAFT_NOTICE } from "../../../core/ai/notice.js";
 import { api, type BrandKit, type LibraryAsset } from "../../api.js";
 import { DESIGN_LIMITS, fontStack, type DesignLayer, type TextLayer } from "../../../core/creative/index.js";
 import { FONT_STACKS } from "../../../core/schema/document.js";
@@ -11,6 +12,7 @@ import { LibraryPicker } from "../LibraryPicker.js";
 import { bytesLabel } from "../LibraryPage.js";
 import { useDesignEditor } from "./useDesignEditor.js";
 import { libraryImageSource, renderDesign } from "./renderDesign.js";
+import { EMPTY_EDITOR, hashLayers, signals } from "../../onboarding/signals.js";
 
 type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -34,6 +36,9 @@ function layerLabel(layer: DesignLayer): string {
 export function DesignEditor() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  // Set by Home when this design was just drafted by AI (Task 5, as on the desktop).
+  const aiDraft = (useLocation().state as { aiDraft?: boolean } | null)?.aiDraft === true;
+  const [aiNoticeClosed, setAiNoticeClosed] = useState(false);
   const toast = useToast();
   const editor = useDesignEditor(projectId);
   const { project, doc, selectedId, saveState, error, canUndo, canRedo } = editor.state;
@@ -77,6 +82,13 @@ export function DesignEditor() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      // Save works from anywhere, including while typing in a field.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void editor.saveNow(); return; }
+      // A key another control already handled, or pressed in a menu, a dialog (the tutorial step card and its
+      // completion dialog included), or the open Help popover (or on its button), belongs to that control:
+      // it must never nudge or delete the layer behind it.
+      if (e.defaultPrevented) return;
+      if (target?.closest?.('[role="menu"], [role="dialog"], .onb-popover, .onb-card, .onb-dialog, #onb-help-button[aria-expanded="true"]')) return;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) editor.redo(); else editor.undo(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); editor.redo(); return; }
@@ -143,6 +155,7 @@ export function DesignEditor() {
       const blob = await renderDesign(doc, exportMime, exportMime === "image/png" ? 1 : quality / 100, libraryImageSource);
       if (exported) URL.revokeObjectURL(exported.url);
       setExported({ url: URL.createObjectURL(blob), size: blob.size, mime: exportMime });
+      signals.exportRendered({ projectId: projectId ?? null, mime: blob.type || exportMime, bytes: blob.size });
     } catch (e) {
       toast(e instanceof Error ? e.message : "Export failed", "error");
     } finally {
@@ -167,6 +180,12 @@ export function DesignEditor() {
     else if (selected.type !== "image") editor.updateLayer(selected.id, { fill: value });
   };
 
+  // BINHI-ONBOARD-001: tell the tutorial what the editor shows (counts, ids and a save state only; emit-only, no behaviour change here).
+  useEffect(() => {
+    signals.publishEditor({ projectId: projectId ?? null, loaded: !!doc && project?.id === projectId, layerCount: doc?.layers.length ?? 0, selectedId, layerHashes: hashLayers(doc?.layers), saveState: doc ? saveState : null, error });
+  }, [projectId, project?.id, doc, selectedId, saveState, error]);
+  useEffect(() => () => signals.publishEditor(EMPTY_EDITOR), []);
+
   const stageInfo = useMemo(() => (doc ? `${doc.width} × ${doc.height}px · ${Math.round(scale * 100)}%` : ""), [doc, scale]);
 
   if (error && !doc) {
@@ -176,13 +195,15 @@ export function DesignEditor() {
   return (
     <StudioShell>
       <main className="design-editor" aria-busy={!doc}>
+        <h1 className="visually-hidden">{project ? `${project.name} – design editor` : "Design editor"}</h1>
         <header className="design-topbar">
-          <Link to={isTemplate ? "/templates" : "/studio/design"} className="btn btn-ghost" aria-label="Back"><span aria-hidden="true">←</span> {isTemplate ? "Templates" : "Designs"}</Link>
+          <Link to={isTemplate ? "/templates" : "/studio/design"} className="btn btn-ghost"><span aria-hidden="true">←</span> {isTemplate ? "Templates" : "Designs"}</Link>
           <input className="design-name" aria-label="Design name" value={project?.name ?? ""} maxLength={80} onChange={(e) => editor.rename(e.target.value)} disabled={!project} />
           {isTemplate && <span className="badge">Template</span>}
           <span className={`save-state design-save`} data-state={saveState} role="status">
             {saveState === "saved" ? "Saved" : saveState === "saving" ? "Saving…" : saveState === "unsaved" ? "Unsaved changes" : saveState === "conflict" ? "Out of date" : "Not saved"}
           </span>
+          <button className="btn btn-sm" title="Save (Ctrl+S)" disabled={!doc || saveState === "saving" || saveState === "conflict"} onClick={() => void editor.saveNow()}>Save</button>
           <div className="design-topbar-actions">
             <button className="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!canUndo} onClick={editor.undo}><I.undo /></button>
             <button className="icon-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled={!canRedo} onClick={editor.redo}><I.redo /></button>
@@ -193,6 +214,12 @@ export function DesignEditor() {
             <button className="btn btn-sm" disabled={!doc} onClick={() => setPicker("new")}><I.image /> Image</button>
           </div>
         </header>
+        {aiDraft && !aiNoticeClosed && (
+          <div className="design-banner ai-draft-notice">
+            <span role="status">{DRAFT_NOTICE}</span>
+            <button className="btn btn-sm btn-ghost" onClick={() => setAiNoticeClosed(true)}>Dismiss</button>
+          </div>
+        )}
         {error && doc && (
           <div className="design-banner" role="alert">
             <span>{error}</span>
@@ -334,7 +361,7 @@ export function DesignEditor() {
               </div>
               <div className="photo-actions" style={{ marginTop: 10 }}>
                 <button className="btn btn-primary" disabled={!doc || exporting} onClick={() => void doExport()}>{exporting ? "Rendering…" : "Export design"}</button>
-                {exported && <a className="btn" href={exported.url} download={`${(project?.name ?? "design").replace(/[^a-z0-9_-]/gi, "-")}.${mimeExt[exported.mime]}`}>Download {mimeExt[exported.mime].toUpperCase()}</a>}
+                {exported && <a className="btn" href={exported.url} download={`${(project?.name ?? "design").replace(/[^a-z0-9_-]/gi, "-")}.${mimeExt[exported.mime]}`} onClick={() => signals.exportSaved({ projectId: projectId ?? null, mime: exported.mime, status: "ok" })}>Download {mimeExt[exported.mime].toUpperCase()}</a>}
               </div>
               {exported && <p className="photo-export-result" role="status"><strong>{bytesLabel(exported.size)} · {doc?.width} × {doc?.height}px</strong> Verified from the encoded bytes. Text is rendered with the fonts available in this browser.</p>}
             </div>

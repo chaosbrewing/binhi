@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api.js";
 import type { OAuthIntent, ProviderStatus, SocialProvider } from "../../core/auth.js";
@@ -6,6 +6,7 @@ import { useAuth } from "./AuthContext.js";
 import { Logo } from "../components/Logo.js";
 import { OAuthCallbackNotice } from "./OAuthCallbackNotice.js";
 import "./social-auth.css";
+import "../legal/legal.css";
 
 function useRedirectTarget(): string {
   const loc = useLocation();
@@ -73,7 +74,7 @@ function OAuthOptions({ intent }: { intent: Extract<OAuthIntent, "login"> }) {
 }
 
 export function SignIn() {
-  const { user, setUser, signupEnabled } = useAuth();
+  const { user, setUser, setTermsRequired, signupEnabled } = useAuth();
   const nav = useNavigate();
   const target = useRedirectTarget();
   const [email, setEmail] = useState("");
@@ -88,6 +89,7 @@ export function SignIn() {
     setError(null);
     try {
       const r = await api.login(email, password);
+      setTermsRequired(r.termsRequired === true);
       setUser(r.user);
       nav(target, { replace: true });
     } catch (err) {
@@ -119,11 +121,14 @@ export function SignIn() {
 }
 
 export function SignUp() {
-  const { user, setUser, signupEnabled } = useAuth();
+  const { user, setUser, setTermsRequired, signupEnabled, legal } = useAuth();
   const nav = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
+  const [agreed, setAgreed] = useState(false);
+  const [termsError, setTermsError] = useState(false);
+  const agreeRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (user) return <Navigate to="/" replace />;
@@ -131,10 +136,18 @@ export function SignUp() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    // The box exists only while the legal pages are published; the server refuses a sign-up without it then.
+    if (legal && !agreed) {
+      setError("Tick the box to agree to the terms before creating your account.");
+      setTermsError(true);
+      agreeRef.current?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const r = await api.signup(email, password, name);
+      const r = await api.signup(email, password, name, legal && agreed ? legal.termsVersion : undefined);
+      setTermsRequired(r.termsRequired === true);
       setUser(r.user);
       nav("/sites/new", { replace: true });
     } catch (err) {
@@ -161,6 +174,17 @@ export function SignUp() {
           Password <span className="hint">(at least 10 characters)</span>
           <input type="password" autoComplete="new-password" minLength={10} required value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
+        {legal && (
+          <div>
+            <label className="check-line">
+              <input ref={agreeRef} type="checkbox" checked={agreed} onChange={(e) => { setAgreed(e.target.checked); if (termsError) { setTermsError(false); setError(null); } }} aria-describedby="signup-terms-links" aria-invalid={termsError || undefined} />
+              <span>I agree to the BINHI Terms of Service.</span>
+            </label>
+            <p id="signup-terms-links" className="muted">
+              Read the <Link to="/terms" target="_blank" rel="noopener">Terms of Service</Link> and the <Link to="/privacy" target="_blank" rel="noopener">Privacy Policy</Link>. Each opens in a new tab.
+            </p>
+          </div>
+        )}
         {error && <p className="form-error" role="alert">{error}</p>}
         <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Creating…" : "Create account"}</button>
       </form>
@@ -173,7 +197,7 @@ function AuthShell({ title, subtitle, children }: { title: string; subtitle: str
   return (
     <main className="auth-page">
       <div className="auth-card">
-        <Logo />
+        <Logo full />
         <h1>{title}</h1>
         <p className="muted">{subtitle}</p>
         {children}

@@ -6,6 +6,7 @@ import { newId } from "../../core/ids.js";
 import { badRequest, conflict, HttpError, notFound } from "../security/errors.js";
 import { isValidSiteSlug, slugifySiteName } from "./slugs.js";
 import { audit } from "../audit.js";
+import type { EntitlementService } from "../billing/entitlements.js";
 
 export interface SiteSummary {
   id: string;
@@ -31,7 +32,6 @@ export interface RevisionSummary {
   createdAt: string;
 }
 
-const MAX_SITES_PER_USER = 50;
 const AUTOSAVE_RETENTION = 200;
 
 function toSummary(row: typeof sites.$inferSelect): SiteSummary {
@@ -48,7 +48,7 @@ function toSummary(row: typeof sites.$inferSelect): SiteSummary {
 }
 
 export class SiteService {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly entitlements: EntitlementService) {}
 
   async list(ownerId: string): Promise<SiteSummary[]> {
     const rows = await this.db.select().from(sites).where(and(eq(sites.ownerId, ownerId), isNull(sites.deletedAt))).orderBy(desc(sites.updatedAt));
@@ -72,7 +72,8 @@ export class SiteService {
     if (!name) throw badRequest("Give your website a name");
     if (!getTemplate(input.templateId)) throw badRequest("Unknown template");
     const count = await this.db.select({ n: sql<number>`count(*)::int` }).from(sites).where(and(eq(sites.ownerId, ownerId), isNull(sites.deletedAt)));
-    if ((count[0]?.n ?? 0) >= MAX_SITES_PER_USER) throw badRequest(`You can have up to ${MAX_SITES_PER_USER} websites`);
+    const { limits } = await this.entitlements.limitsFor(ownerId);
+    if ((count[0]?.n ?? 0) >= limits.maxSites) throw badRequest(`You can have up to ${limits.maxSites} websites`);
     const document = createSiteDocument(input.templateId, name);
     const slug = await this.uniqueSlug(slugifySiteName(name));
     const id = newId("site");

@@ -29,8 +29,19 @@ import { BrandKitService } from "./creative/brandKits.js";
 import { registerCreativeRoutes } from "./creative/routes.js";
 import { TemplateLibraryService } from "./templates/library.js";
 import { registerTemplateLibraryRoutes } from "./templates/routes.js";
+import { EntitlementService } from "./billing/entitlements.js";
+import { registerBillingRoutes, WEBHOOK_LIMIT, WEBHOOK_WINDOW_MS } from "./billing/routes.js";
+import { BillingService } from "./billing/service.js";
+import { FakeProvider } from "./billing/fake.js";
+import type { BillingProvider } from "./billing/provider.js";
+import { PLAN_DISPLAY, type PlanDisplayTable } from "../core/plans.js";
+import { AiUsageService } from "./ai/usage.js";
+import { registerAiRoutes } from "./ai/routes.js";
 import { SocialAuth, GRANT_COOKIE, bindingCookie, callbackPath } from "./auth/social.js";
 import { registerSocialRoutes } from "./auth/routes.js";
+import { TermsService } from "./account/terms.js";
+import { buildAccountExport } from "./account/export.js";
+import { LEGAL_TEXTS } from "./legal/index.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -50,13 +61,24 @@ export interface AppDeps {
   /** Test seam: replace the shipped template catalog. Production never sets this. */
   templates?: { catalog?: readonly unknown[]; designs?: Readonly<Record<string, unknown>>; collections?: import("./templates/library.js").LibraryDeps["collections"] };
   oidcFetchImpl?: typeof fetch;
+  /** Test seam: send the server log here (on in any environment). Production logs to stdout as before. */
+  logStream?: NodeJS.WritableStream;
+  /** Test seams for AI drafting: the whole-request limit (default 70 s) and the fetch used for OpenAI. */
+  aiRequestTimeoutMs?: number;
+  aiFetchImpl?: typeof fetch;
+  /** Test seam: the billing provider. Production never sets this: it is built from BINHI_BILLING_PROVIDER (only "fake", refused in production). */
+  billingProvider?: BillingProvider | null;
+  /** Test seam: the "Before you pay" values. Production never sets this: it is PLAN_DISPLAY, whose fields are all null. */
+  planDisplay?: PlanDisplayTable;
+  /** Test seam: build the AI usage service on the app's database (tests make its bookkeeping fail or shorten its lock wait). Production never sets this. */
+  aiUsage?: (db: Db) => AiUsageService;
 }
 
 export interface BinhiApp {
   app: FastifyInstance;
   db: Db;
   sql: Sql;
-  services: { sites: SiteService; assets: AssetService; sessions: SessionService; publish: PublishService; library: LibraryService; projects: ProjectService; brandKits: BrandKitService; templateLibrary: TemplateLibraryService };
+  services: { sites: SiteService; assets: AssetService; sessions: SessionService; publish: PublishService; library: LibraryService; projects: ProjectService; brandKits: BrandKitService; templateLibrary: TemplateLibraryService; entitlements: EntitlementService; billing: BillingService; terms: TermsService };
   close(): Promise<void>;
 }
 
@@ -71,14 +93,19 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   const storage = deps.storage ?? (config.mediaStorage === "disk" ? new DiskStorage(config.mediaDir!) : new PostgresBlobStorage(db));
 
   const sessionsSvc = new SessionService(db, config.sessionSecret);
-  const siteSvc = new SiteService(db);
-  const assetSvc = new AssetService(db, storage, config.maxUploadBytes);
+  const entitlementSvc = new EntitlementService(db, config);
+  // The provider exists whenever one is configured, even with billing switched off, so deleting an account can still
+  // cancel a subscription made while it was on.
+  const billingSvc = new BillingService(db, deps.billingProvider !== undefined ? deps.billingProvider : config.billingProvider === "fake" ? new FakeProvider() : null);
+  const siteSvc = new SiteService(db, entitlementSvc);
+  const assetSvc = new AssetService(db, storage, config.maxUploadBytes, entitlementSvc);
   const publishSvc = new PublishService(db, new LocalPublishingAdapter(db), { publicUrl: config.publicUrl, verifyBaseUrl: config.verifyBaseUrl, fetchImpl: deps.fetchImpl ?? fetch });
   const librarySvc = new LibraryService(db, storage, config.maxUploadBytes);
-  const projectSvc = new ProjectService(db, librarySvc);
+  const projectSvc = new ProjectService(db, librarySvc, entitlementSvc);
   const brandKitSvc = new BrandKitService(db, librarySvc);
+  const termsSvc = new TermsService(db, config);
 
-  const app = Fastify({ logger: config.env !== "test", bodyLimit: 6 * 1024 * 1024, trustProxy: true, disableRequestLogging: true });
+  const app = Fastify({ logger: deps.logStream ? { stream: deps.logStream, level: "info" } : config.env !== "test", bodyLimit: 6 * 1024 * 1024, trustProxy: true, disableRequestLogging: true });
   const templateLibrarySvc = new TemplateLibraryService({ db, projects: projectSvc, sites: siteSvc, brandKits: brandKitSvc, ...deps.templates, log: (m) => app.log.warn(m) });
   await app.register(cookie);
 
@@ -101,6 +128,9 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   const authLimiter = new RateLimiter(20, 10 * 60 * 1000);
   const apiLimiter = new RateLimiter(600, 60 * 1000);
   const uploadLimiter = new RateLimiter(60, 10 * 60 * 1000);
+  const webhookLimiter = new RateLimiter(WEBHOOK_LIMIT, WEBHOOK_WINDOW_MS);
+  // An export reads every site, project and kit of the account, so a person gets a few every ten minutes, not hundreds.
+  const exportLimiter = new RateLimiter(5, 10 * 60 * 1000);
 
   app.decorateRequest("user", null);
   app.decorateRequest("sessionToken", undefined);
@@ -116,8 +146,12 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
       if (!apiLimiter.check(`api:${req.ip}`)) throw tooMany();
       // CSRF: every state-changing API call must carry the editor header; browsers
       // never add custom headers to cross-site form posts or simple requests.
-      const appleCallback = req.method === "POST" && (req.routeOptions.config as { appleOAuthCallback?: boolean }).appleOAuthCallback === true;
-      if (req.method !== "GET" && req.method !== "HEAD" && !appleCallback && req.headers["x-binhi-request"] !== "editor") {
+      // Two routes are exempt, each by a flag on its own route: Apple's sign-in callback, and the billing provider's webhook
+      // (a provider cannot send our header; its body is checked by signature instead).
+      const routeConfig = req.routeOptions.config as { appleOAuthCallback?: boolean; billingWebhook?: boolean };
+      const appleCallback = req.method === "POST" && routeConfig.appleOAuthCallback === true;
+      const billingWebhook = req.method === "POST" && routeConfig.billingWebhook === true;
+      if (req.method !== "GET" && req.method !== "HEAD" && !appleCallback && !billingWebhook && req.headers["x-binhi-request"] !== "editor") {
         throw forbidden("Missing request header");
       }
       const resolved = await sessionsSvc.resolve(req.sessionToken);
@@ -154,7 +188,9 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   /* ---------------------------------------------------------------- health */
   app.get("/api/health", async () => {
     await sql`select 1`;
-    return { ok: true, service: "binhi", version: "0.1.0", env: config.env, signupEnabled: config.allowSignup };
+    // The four feature flags, as booleans only, so a deployment can be checked from outside (scripts/smoke.mjs --expect-dark).
+    // No value, address, key or date is reported, only whether each feature is on.
+    return { ok: true, service: "binhi", version: "0.1.0", env: config.env, signupEnabled: config.allowSignup, ai: config.aiEnabled === true, billing: config.billingEnabled === true, plansEnforced: config.plansEnforced === true, legalPublished: termsSvc.published };
   });
 
   /* ------------------------------------------------------------------ auth */
@@ -163,15 +199,23 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   app.post("/api/auth/signup", async (req, reply) => {
     if (!config.allowSignup) throw forbidden("New accounts are not being accepted on this BINHI");
     if (!authLimiter.check(`auth:${req.ip}`)) throw tooMany("Too many attempts. Try again in a few minutes.");
-    const body = Credentials.extend({ displayName: z.string().trim().min(1, "Tell us what to call you").max(80) }).parse(req.body);
+    const body = Credentials.extend({ displayName: z.string().trim().min(1, "Tell us what to call you").max(80), acceptTerms: z.unknown().optional() }).parse(req.body);
+    // With the legal pages published, the sign-up box must be ticked: the page sends the terms version it showed, and only
+    // the current version counts, so a page left open across a version change cannot accept terms the person never saw.
+    // With legal off nothing is recorded, whatever the page sent.
+    const acceptsTerms = termsSvc.published && body.acceptTerms === termsSvc.currentVersion;
+    if (termsSvc.published && !acceptsTerms) {
+      throw new HttpError(400, "TERMS_NOT_ACCEPTED", typeof body.acceptTerms === "string" && body.acceptTerms !== "" ? "The terms have changed since this page was opened. Reload the page and try again." : "Tick the box to agree to the terms before creating your account.");
+    }
     const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email)).limit(1);
     if (existing[0]) throw new HttpError(409, "EMAIL_TAKEN", "An account with that email already exists. Sign in instead.");
     const id = newId("usr");
-    await db.insert(users).values({ id, email: body.email, passwordHash: await hashPassword(body.password), displayName: body.displayName });
+    await db.insert(users).values({ id, email: body.email, passwordHash: await hashPassword(body.password), displayName: body.displayName, ...(acceptsTerms ? { termsVersion: termsSvc.currentVersion, termsAcceptedAt: new Date() } : {}) });
     const session = await sessionsSvc.create(id, req.headers["user-agent"]);
     setSessionCookie(reply, session.token);
     await audit(db, { actorId: id, action: "account.created", ip: req.ip });
-    return { user: { id, email: body.email, displayName: body.displayName } };
+    if (acceptsTerms) await audit(db, { actorId: id, action: "terms.accepted", details: { version: termsSvc.currentVersion, at: "signup" }, ip: req.ip });
+    return { user: { id, email: body.email, displayName: body.displayName }, termsRequired: false };
   });
 
   app.post("/api/auth/login", async (req, reply) => {
@@ -183,7 +227,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
     if (!user || !ok) throw unauthorized("That email and password don't match");
     const session = await sessionsSvc.create(user.id, req.headers["user-agent"]);
     setSessionCookie(reply, session.token);
-    return { user: { id: user.id, email: user.email, displayName: user.displayName } };
+    return { user: { id: user.id, email: user.email, displayName: user.displayName }, termsRequired: await termsSvc.required(user.id) };
   });
 
   app.post("/api/auth/logout", async (req, reply) => {
@@ -195,7 +239,40 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   });
 
   app.get("/api/auth/me", async (req) => {
-    return { user: req.user, signupEnabled: config.allowSignup };
+    // `legal` is null while the legal pages are not published, so the page shows no link, page or checkbox.
+    const legal = termsSvc.published ? { termsVersion: termsSvc.currentVersion, reportAddress: config.reportAddress ?? null, complaintsAddress: config.complaintsAddress ?? null } : null;
+    return { user: req.user, signupEnabled: config.allowSignup, plansEnforced: config.plansEnforced === true, termsRequired: req.user ? await termsSvc.required(req.user.id) : false, legal };
+  });
+
+  /* ------------------------------------------------------- terms and export */
+  app.post("/api/account/terms", async (req) => {
+    const user = requireUser(req);
+    if (!termsSvc.published) throw new HttpError(409, "LEGAL_NOT_PUBLISHED", "There are no terms to accept.");
+    const body = z.object({ version: z.unknown() }).parse(req.body ?? {});
+    if (typeof body.version !== "string" || !(await termsSvc.accept(user.id, body.version))) {
+      throw new HttpError(400, "TERMS_VERSION_MISMATCH", "The terms have changed since this page was opened. Reload the page and try again.");
+    }
+    await audit(db, { actorId: user.id, action: "terms.accepted", details: { version: body.version, at: "accept" }, ip: req.ip });
+    return { ok: true, termsRequired: false };
+  });
+
+  // Not gated by the terms: a person who does not accept them can still take their data and delete the account.
+  app.get("/api/account/export", async (req, reply) => {
+    const user = requireUser(req);
+    if (!exportLimiter.check(`export:${user.id}`)) throw tooMany("You have exported your data several times in the last few minutes. Try again later.");
+    const data = await buildAccountExport({ db, sites: siteSvc, projects: projectSvc, brandKits: brandKitSvc, library: librarySvc, assets: assetSvc, templateLibrary: templateLibrarySvc, publicUrl: config.publicUrl }, user.id);
+    reply.header("Cache-Control", "no-store");
+    reply.header("Content-Disposition", `attachment; filename="binhi-export-${data.exportedAt.slice(0, 10)}.json"`);
+    return reply.type("application/json; charset=utf-8").send(JSON.stringify(data, null, 2));
+  });
+
+  // The legal texts (Task 7 fix 1). Only while published, which startup allows only once the text is approved (or, in
+  // tests, through the test-only bypass). Otherwise every address answers 404 with no text. No sign-in needed.
+  app.get<{ Params: { slug: string } }>("/api/legal/:slug", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const text = termsSvc.published ? LEGAL_TEXTS.get(req.params.slug) : undefined;
+    if (!text) throw notFound("Page not found");
+    return { slug: text.slug, title: text.title, markdown: text.markdown };
   });
 
   app.delete("/api/auth/account", async (req, reply) => {
@@ -207,6 +284,16 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
     if (body.password) {
       if (!rows[0].passwordEnabled || !(await verifyPassword(body.password, rows[0].passwordHash))) throw unauthorized("That password is not correct");
     } else await social.consumeGrant(user.id, req.authSessionId!, req.cookies[GRANT_COOKIE]);
+    // A subscription is cancelled at the provider before anything else is touched, so the person is never left billed for an
+    // account that is gone. If that fails, nothing below has run: the account, its content and its sign-ins are as they were.
+    // Only after the password or fresh sign-in was checked, so a stolen session alone cannot cancel anyone's subscription.
+    // The subscription row is kept either way (billing records are kept; a later purge finds it through the deleted account).
+    try {
+      await billingSvc.cancelForDeletion(user.id);
+    } catch {
+      app.log.warn("account deletion stopped: the payment provider could not cancel the subscription");
+      throw new HttpError(502, "BILLING_CANCEL_FAILED", "We could not cancel your subscription with our payment provider, so your account has not been deleted and nothing was changed. Try again in a few minutes.");
+    }
     await social.revokeForDeletion(user.id);
     const owned = await siteSvc.list(user.id);
     for (const s of owned) {
@@ -381,6 +468,8 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   /* ------------------------------------------------- creative studio (Phase 1) */
   registerCreativeRoutes(app, { requireUser, sites: siteSvc, assets: assetSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc });
   registerTemplateLibraryRoutes(app, { requireUser, library: templateLibrarySvc, previewCsp });
+  await registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc, billing: billingSvc, terms: termsSvc, config, display: deps.planDisplay ?? PLAN_DISPLAY, webhookLimiter, log: (m) => app.log.info(m) });
+  registerAiRoutes(app, { requireUser, config, entitlements: entitlementSvc, terms: termsSvc, projects: projectSvc, usage: deps.aiUsage ? deps.aiUsage(db) : new AiUsageService(db), log: (m) => app.log.info(m), fetchImpl: deps.aiFetchImpl, requestTimeoutMs: deps.aiRequestTimeoutMs });
 
   /* ------------------------------------------------------------- client SPA */
   // Built client: dist/client next to dist/server, or (when running from source) ../../dist/client.
@@ -400,7 +489,7 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
     app,
     db,
     sql,
-    services: { sites: siteSvc, assets: assetSvc, sessions: sessionsSvc, publish: publishSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc, templateLibrary: templateLibrarySvc },
+    services: { sites: siteSvc, assets: assetSvc, sessions: sessionsSvc, publish: publishSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc, templateLibrary: templateLibrarySvc, entitlements: entitlementSvc, billing: billingSvc, terms: termsSvc },
     async close() {
       await app.close();
       if (created) await created.sql.end();

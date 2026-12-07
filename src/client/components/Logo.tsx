@@ -1,12 +1,21 @@
-export function Logo({ compact = false }: { compact?: boolean }) {
+/**
+ * BINHI crystal mark and wordmark, supplied by the founder (BINHI-BRAND-001).
+ * Masters are in build/brand/; the files served from public/ are made by scripts/brand/make-brand-assets.py.
+ * Exactly one image in each variant carries the name, so the logo is announced once.
+ */
+export function Logo({ compact = false, full = false }: { compact?: boolean; full?: boolean }) {
+  if (full) {
+    return (
+      <span className="logo logo-full">
+        <img src="/binhi-icon-256.png" width="104" height="104" alt="" draggable={false} />
+        <img src="/binhi-wordmark-full.png" width="260" height="102" alt="BINHI by CHAOS ORIGINS" draggable={false} />
+      </span>
+    );
+  }
   return (
-    <span className={`logo ${compact ? "logo-compact" : ""}`} aria-label="BINHI">
-      <svg viewBox="0 0 64 64" width="28" height="28" aria-hidden="true">
-        <rect width="64" height="64" rx="14" fill="var(--accent)" />
-        <path d="M32 50c0-14 6-24 20-30-2 14-8 24-20 30Zm0 0c0-10-5-18-16-22 2 10 7 18 16 22Z" fill="#dff7e8" />
-        <path d="M32 50V30" stroke="#dff7e8" strokeWidth="3" strokeLinecap="round" />
-      </svg>
-      {!compact && <span className="logo-word">BINHI</span>}
+    <span className={`logo ${compact ? "logo-compact" : ""}`}>
+      <img src="/binhi-icon-128.png" width="28" height="28" alt={compact ? "BINHI" : ""} draggable={false} />
+      {!compact && <img src="/binhi-wordmark.png" width="81" height="28" alt="BINHI" draggable={false} />}
     </span>
   );
 }

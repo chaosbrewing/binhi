@@ -3,6 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, type ProjectSummary, type TemplateSummary } from "../api.js";
 import { I } from "../components/Icons.js";
 import { StudioShell } from "./StudioShell.js";
+import { useAiStatus, webAiClient } from "../ai/aiClient.js";
+import { ConsentLine } from "../ai/ConsentLine.js";
+import { MAX_SENTENCE } from "../../core/ai/draft.js";
 
 type QuickAction = { label: string; prompt: string; to: string };
 type HomeTemplate = { id: string; title: string; subtitle: string; to: string; swatch?: [string, string, string] };
@@ -33,6 +36,12 @@ export function StudioHome() {
   const [siteTemplates, setSiteTemplates] = useState<TemplateSummary[]>([]);
   const [designTemplates, setDesignTemplates] = useState<ProjectSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // AI drafting (Task 5): offered only while the server says it is on for this account.
+  const { status: ai, refresh: refreshAi } = useAiStatus();
+  const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const draftAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => draftAbort.current?.abort(), []); // leaving Home takes the Cancel button with it, so the draft stops too
 
   useEffect(() => {
     let active = true;
@@ -109,6 +118,36 @@ export function StudioHome() {
     navigate(target.to);
   };
 
+  const draftWithAi = async () => {
+    const sentence = prompt.trim();
+    setDraftError(null);
+    if (!sentence) return setStatus("Add what you want to create before drafting.");
+    if (sentence.length > MAX_SENTENCE) return setStatus(`Keep the description to ${MAX_SENTENCE} characters or fewer to draft with AI.`);
+    const abort = new AbortController();
+    draftAbort.current = abort;
+    setDrafting(true);
+    setStatus("Drafting with AI. This usually takes a few seconds.");
+    try {
+      const result = await webAiClient.draft(sentence, abort.signal);
+      refreshAi();
+      navigate(`/studio/design/${result.projectId}`, { state: { aiDraft: true } });
+    } catch (e) {
+      if (abort.signal.aborted) {
+        if (draftAbort.current === abort) setStatus("The draft was cancelled.");
+      } else {
+        setStatus("");
+        setDraftError(e instanceof Error ? e.message : "BINHI could not create the draft.");
+      }
+      refreshAi();
+    } finally {
+      if (draftAbort.current === abort) {
+        draftAbort.current = null;
+        setDrafting(false);
+      }
+    }
+  };
+  const aiLeft = ai?.enabled ? Math.max(0, ai.limit - ai.used) : 0;
+
   const onSubmitPrompt = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     startFromPrompt(prompt);
@@ -128,9 +167,24 @@ export function StudioHome() {
                 <button type="submit" className="icon-btn studio-home-send" aria-label="Submit creation prompt">
                   <I.rocket />
                 </button>
+                {ai?.enabled ? (
+                  <button type="button" className="btn btn-primary ai-draft-button" disabled={drafting} aria-busy={drafting} aria-describedby="ai-consent-line" onClick={() => void draftWithAi()}>Draft with AI</button>
+                ) : null}
               </div>
             </form>
-            <p className="small muted studio-home-status" role="status" aria-live="polite">{status}</p>
+            {ai?.enabled ? (
+              <>
+                <ConsentLine id="ai-consent-line" />
+                <p className="small muted ai-drafts-left">{aiLeft === 1 ? "1 AI draft left today." : `${aiLeft} AI drafts left today.`}</p>
+                <div className="studio-home-status-line">
+                  <p className="small muted studio-home-status" role="status" aria-live="polite">{status}</p>
+                  {drafting ? <button type="button" className="btn btn-sm ai-draft-cancel" onClick={() => draftAbort.current?.abort()}>Cancel</button> : null}
+                </div>
+                {draftError ? <p className="form-error ai-draft-error" role="alert">{draftError}</p> : null}
+              </>
+            ) : (
+              <p className="small muted studio-home-status" role="status" aria-live="polite">{status}</p>
+            )}
             <ul className="studio-home-quick-actions" aria-label="Quick actions">
               {QUICK_ACTIONS.map((action) => (
                 <li key={action.label}>

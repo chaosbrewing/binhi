@@ -10,6 +10,9 @@
     var(--bg);
 }
 .binhi-studio a { color: inherit; }
+/* BINHI-RC-VERIFY-001: button-styled links keep their button text colour (the rule above would otherwise give them the body text colour: 2.7:1 on the accent). */
+.binhi-studio a.btn-primary { color: var(--accent-text); }
+.binhi-studio a.btn-danger { color: var(--danger-text); }
 .studio-header {
   position: sticky;
   z-index: 30;
@@ -36,7 +39,7 @@
   font-size: 13px;
   transition: background .16s, color .16s, transform .16s;
 }
-.studio-nav a:hover, .studio-nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+.studio-nav a:hover, .studio-nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent-on-soft); }
 .studio-account { padding-left: 10px; border-left: 1px solid var(--panel-border); }
 .studio-user {
   max-width: 160px;
@@ -127,7 +130,7 @@
 }
 .studio-side-link[aria-current="page"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-on-soft);
   font-weight: 600;
 }
 .studio-side-icon {
@@ -494,6 +497,12 @@
 }
 .studio-home-status {
   margin: 10px 0 0;
+}
+.studio-home-status-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 .studio-home-quick-actions {
   list-style: none;
@@ -880,3 +889,10 @@
 .kit-preview strong { font-size: 22px; }
 .kit-preview .swatch-row { margin: 0; }
 @media (max-width: 600px) { .kit-color-row { grid-template-columns: 40px 1fr 32px; } .kit-hex { display: none; } }
+
+/* AI drafting on the web (Task 5); rendered only while the server says the feature is on */
+.ai-draft-button { flex: 0 0 auto; min-height: 44px; }
+.ai-consent-line { margin: 10px 0 0; max-width: 40rem; }
+.ai-drafts-left { margin: 4px 0 0; }
+.ai-draft-error { margin: 8px 0 0; }
+.ai-page > p, .ai-page-usage { max-width: 46rem; }

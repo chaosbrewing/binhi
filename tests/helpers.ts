@@ -16,12 +16,22 @@ export interface TestAppOptions {
   fetchImpl?: typeof fetch;
   /** Replace the shipped template catalog (test seam). */
   templates?: import("../src/server/app.js").AppDeps["templates"];
+  /** Capture the server log (test seam). */
+  logStream?: NodeJS.WritableStream;
+  /** AI drafting whole-request limit (test seam). */
+  aiRequestTimeoutMs?: number;
+  /** The billing provider (test seam); by default the one BINHI_BILLING_PROVIDER names. */
+  billingProvider?: import("../src/server/billing/provider.js").BillingProvider | null;
+  /** The "Before you pay" values (test seam); by default PLAN_DISPLAY, whose fields are all null. */
+  planDisplay?: import("../src/core/plans.js").PlanDisplayTable;
+  /** The AI usage service (test seam), built on this app's database; by default the real one. */
+  aiUsage?: NonNullable<import("../src/server/app.js").AppDeps["aiUsage"]>;
 }
 
 export async function testApp(overrides: Record<string, string> = {}, options: TestAppOptions = {}): Promise<BinhiApp> {
   await runMigrations(TEST_DATABASE_URL);
   const { db, sql } = createDb(TEST_DATABASE_URL);
-  if (options.truncate !== false) await sql`truncate binhi_users, binhi_sessions, binhi_sites, binhi_site_revisions, binhi_op_batches, binhi_assets, binhi_asset_blobs, binhi_publications, binhi_published_pages, binhi_form_submissions, binhi_audit_log, binhi_projects, binhi_library_assets, binhi_asset_usages, binhi_brand_kits cascade`;
+  if (options.truncate !== false) await sql`truncate binhi_users, binhi_sessions, binhi_sites, binhi_site_revisions, binhi_op_batches, binhi_assets, binhi_asset_blobs, binhi_publications, binhi_published_pages, binhi_form_submissions, binhi_audit_log, binhi_projects, binhi_library_assets, binhi_asset_usages, binhi_brand_kits, binhi_subscriptions, binhi_ai_usage, binhi_billing_events cascade`;
   const config = loadConfig({
     BINHI_DATABASE_URL: TEST_DATABASE_URL,
     BINHI_SESSION_SECRET: "test-secret-test-secret-test-secret",
@@ -36,7 +46,7 @@ export async function testApp(overrides: Record<string, string> = {}, options: T
     const res = await appRef!.inject({ method: "GET", url: url.pathname + url.search, headers: (init?.headers as Record<string, string>) ?? {} });
     return new Response(res.body, { status: res.statusCode, headers: res.headers as Record<string, string> });
   });
-  const built = await buildApp({ config, db, sql, fetchImpl, oidcFetchImpl: options.oidcFetchImpl, templates: options.templates });
+  const built = await buildApp({ config, db, sql, fetchImpl, oidcFetchImpl: options.oidcFetchImpl, templates: options.templates, logStream: options.logStream, aiRequestTimeoutMs: options.aiRequestTimeoutMs, billingProvider: options.billingProvider, planDisplay: options.planDisplay, aiUsage: options.aiUsage });
   appRef = built.app;
   const close = built.close;
   built.close = async () => {

@@ -2,8 +2,24 @@ import { describe, expect, it } from "vitest";
 import { getTestDatabaseUrl } from "../test-database.js";
 
 describe("test database safety", () => {
-  it("uses an isolated local test database by default", () => {
-    expect(getTestDatabaseUrl({})).toContain("/binhi_test");
+  it("never falls back to a default address: a missing variable is refused with a plain message", () => {
+    // A default of 127.0.0.1:5432 used to be filled in here, which sent the tests to whatever PostgreSQL service the
+    // developer machine runs. Nothing is connected to unless BINHI_TEST_DATABASE_URL is set on purpose.
+    for (const env of [{}, { BINHI_TEST_DATABASE_URL: "" }, { BINHI_TEST_DATABASE_URL: "   " }]) {
+      expect(() => getTestDatabaseUrl(env)).toThrow(/BINHI_TEST_DATABASE_URL is not set/);
+    }
+    expect(() => getTestDatabaseUrl({})).toThrow(/No default is used/);
+  });
+
+  it("does not name any port in the message, so it never points at the machine's own PostgreSQL service", () => {
+    let message = "";
+    try {
+      getTestDatabaseUrl({});
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).not.toBe("");
+    expect(message).not.toMatch(/5432/);
   });
 
   it("accepts a separately named disposable database", () => {

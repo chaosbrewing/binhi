@@ -88,7 +88,7 @@ export function brandRoles(kit: BrandKitDocument): BrandRoles {
 }
 
 /** The colour a text layer actually sits on: the nearest opaque shape beneath its centre, else the canvas. */
-function backgroundBehind(doc: DesignDocument, index: number): string {
+export function backgroundBehind(doc: DesignDocument, index: number): string {
   const text = doc.layers[index]!;
   const cx = text.x + text.width / 2;
   const cy = text.y + text.height / 2;

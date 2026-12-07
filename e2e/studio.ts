@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { getTestDatabaseUrl } from "../tests/test-database.js";
 import { runMigrations } from "../src/server/db/migrate.js";
 import { inspectRaster, PHOTO_LIMITS } from "../src/core/media/photo.js";
+import { dismissWelcome } from "./onboarding-helpers.js";
 
 if (process.env.BINHI_E2E_BASE || process.argv.includes("--remote")) throw new Error("Studio tests run only against a local disposable test database.");
 const database = getTestDatabaseUrl();
@@ -110,6 +111,7 @@ try {
   /* ---------------------------------------------------------------- dashboard */
   await page.goto(base);
   await page.getByRole("heading", { name: "What will you create today?" }).waitFor();
+  await dismissWelcome(page);
   const primaryNav = page.getByRole("navigation", { name: "Primary navigation" });
   for (const group of ["Workspace", "Create", "Resources"]) {
     await primaryNav.getByText(group, { exact: true }).waitFor();
@@ -368,9 +370,15 @@ try {
 
   /* ------------------------------------------------------------------- design */
   await page.goto(`${base}/studio/design`);
+  // The optional "Design name" on the design home names the new design; the editor then opens with that name.
+  const designName = "Studio journey design";
+  await page.getByLabel("Design name (optional)").fill(designName);
   await page.getByRole("button", { name: /Instagram post/ }).click();
   await page.waitForURL(/\/studio\/design\/prj_[a-z0-9]+/);
   const designId = /prj_[a-z0-9]+/.exec(page.url())![0];
+  await page.getByRole("heading", { name: `${designName} – design editor`, level: 1 }).waitFor();
+  assert.equal(await page.getByLabel("Design name", { exact: true }).inputValue(), designName, "the named design opens with its name in the editor");
+  assert.equal((await ctx.request.get(`${base}/api/projects/${designId}`).then(r => r.json())).project.name, designName, "the named design is stored with its name");
   await page.getByText("1080 × 1080px", { exact: false }).first().waitFor();
   await page.getByRole("button", { name: "Text", exact: true }).click();
   await page.getByLabel("Content").fill("Hello BINHI");
@@ -406,6 +414,33 @@ try {
   const undone = await ctx.request.get(`${base}/api/projects/${designId}`).then(r => r.json());
   assert.equal(undone.project.document.layers.find((l: { type: string }) => l.type === "rect").x, 0);
   record("design editor adds text, shape and library image, autosaves with revisions, drags and undoes");
+  // Ctrl+S saves now, from inside a text field. Autosave is switched off in the page for this step (its 800 ms timer is replaced by a no-op), so "saved" can only come from the shortcut or the button.
+  await page.evaluate(() => {
+    const w = window as unknown as { __setTimeout?: typeof setTimeout };
+    w.__setTimeout = window.setTimeout;
+    window.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => (ms !== undefined && ms >= 500 && ms <= 3000 ? 0 : w.__setTimeout!(fn, ms, ...args))) as typeof setTimeout;
+  });
+  const renamed = "Studio journey design (saved with Ctrl+S)";
+  const nameField = page.getByLabel("Design name", { exact: true });
+  const beforeRevision = (await ctx.request.get(`${base}/api/projects/${designId}`).then(r => r.json())).project.revision;
+  await nameField.fill(renamed);
+  await page.locator('.design-save[data-state="unsaved"]').waitFor();
+  await nameField.press("Control+s");
+  await page.locator('.design-save[data-state="saved"]').waitFor();
+  const afterShortcut = await ctx.request.get(`${base}/api/projects/${designId}`).then(r => r.json());
+  assert.equal(afterShortcut.project.name, renamed, "Ctrl+S saved the new name");
+  assert.ok(afterShortcut.project.revision > beforeRevision, "Ctrl+S made a new revision");
+  // The toolbar Save button does the same.
+  await nameField.fill(designName);
+  await page.locator('.design-save[data-state="unsaved"]').waitFor();
+  await page.locator(".design-topbar").getByRole("button", { name: "Save", exact: true }).click();
+  await page.locator('.design-save[data-state="saved"]').waitFor();
+  assert.equal((await ctx.request.get(`${base}/api/projects/${designId}`).then(r => r.json())).project.name, designName, "the Save button saved the name");
+  await page.evaluate(() => {
+    const w = window as unknown as { __setTimeout?: typeof setTimeout };
+    if (w.__setTimeout) window.setTimeout = w.__setTimeout;
+  });
+  record("design editor: Ctrl+S and the Save button save at once (autosave off for the step); a named design opens with its name");
   await page.getByRole("button", { name: "Export design", exact: true }).click();
   const designPng = await inspectDownload(page, "Export design");
   assert.equal(designPng.width, 1080); assert.equal(designPng.height, 1080); assert.equal(designPng.mime, "image/png");
@@ -421,7 +456,8 @@ try {
   await page.screenshot({ path: `${output}/06-design-mobile.png`, fullPage: true });
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.getByLabel("Template name").fill("Promo template");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  // The design editor toolbar has had its own "Save" (Ctrl+S) since the desktop MVP, so scope this to the Properties panel's save-as-template button.
+  await page.getByLabel("Properties").getByRole("button", { name: "Save", exact: true }).click();
   await page.getByText("Template \"Promo template\" saved").waitFor();
   await page.screenshot({ path: `${output}/05-design.png` });
   await page.goto(`${base}/templates`);

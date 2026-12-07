@@ -36,6 +36,34 @@
       "when": 1793241274130,
       "tag": "0004_binhi_template_library",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796570540773,
+      "tag": "0005_binhi_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796573316755,
+      "tag": "0006_binhi_ai_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796576497330,
+      "tag": "0007_binhi_billing_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796580645463,
+      "tag": "0008_binhi_terms",
+      "breakpoints": true
     }
   ]
 }

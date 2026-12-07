@@ -55,11 +55,24 @@ export function sniffImage(buf: Buffer): ImageInfo | null {
   return null;
 }
 
-export function safeFilename(name: string, fallbackExt: string): string {
-  const base = name.split(/[\\/]/).pop() ?? "file";
-  const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
-  if (!cleaned || cleaned === "." || cleaned === "..") return `upload${fallbackExt}`;
-  return /\.[A-Za-z0-9]{2,5}$/.test(cleaned) ? cleaned : `${cleaned}${fallbackExt}`;
+/**
+ * A safe stored name for an upload whose type was detected from its bytes.
+ * The extension always comes from the detected type (`ext`, e.g. ".png"):
+ * whatever extension the client sent is dropped, so `evil.exe` holding PNG
+ * bytes is stored as `evil.png` (finding S7). Directory parts, unusual
+ * characters, leading dots and Windows device names are removed.
+ */
+export function safeFilename(name: string, ext: string): string {
+  const base = name.split(/[\\/]/).pop() ?? "";
+  const cleaned = base
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 80);
+  let stem = cleaned.replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[-.]+$/g, "");
+  if (stem.toLowerCase().endsWith(ext.toLowerCase())) stem = stem.slice(0, -ext.length); // "a.png.exe" -> "a.png", not "a.png.png"
+  if (!stem) stem = "upload";
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(stem)) stem = `_${stem}`;
+  return `${stem}${ext}`;
 }
 
 export const EXT_BY_TYPE: Record<AllowedImageType, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif" };

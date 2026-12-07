@@ -7,6 +7,7 @@ import { badRequest, notFound } from "../security/errors.js";
 import type { ObjectStorage } from "./storage.js";
 import { EXT_BY_TYPE, safeFilename, sniffImage } from "./images.js";
 import { audit } from "../audit.js";
+import type { EntitlementService } from "../billing/entitlements.js";
 
 export interface AssetRecord {
   id: string;
@@ -22,8 +23,7 @@ export interface AssetRecord {
   createdAt: string;
 }
 
-const MAX_ASSETS_PER_SITE = 500;
-const MAX_TOTAL_BYTES_PER_SITE = 200 * 1024 * 1024;
+const MB = 1024 * 1024;
 
 export function assetUrl(id: string, filename: string): string {
   return `/media/${id}/${encodeURIComponent(filename)}`;
@@ -50,6 +50,7 @@ export class AssetService {
     private readonly db: Db,
     private readonly storage: ObjectStorage,
     private readonly maxBytes: number,
+    private readonly entitlements: EntitlementService,
   ) {}
 
   async list(siteId: string): Promise<AssetRecord[]> {
@@ -67,8 +68,9 @@ export class AssetService {
       .select({ n: sql<number>`count(*)::int`, bytes: sql<number>`coalesce(sum(${assets.byteSize}),0)::bigint` })
       .from(assets)
       .where(and(eq(assets.siteId, siteId), isNull(assets.deletedAt)));
-    if ((usage[0]?.n ?? 0) >= MAX_ASSETS_PER_SITE) throw badRequest("This website has reached its media limit");
-    if (Number(usage[0]?.bytes ?? 0) + input.data.length > MAX_TOTAL_BYTES_PER_SITE) throw badRequest("This website has reached its storage limit");
+    const { limits } = await this.entitlements.limitsFor(ownerId);
+    if ((usage[0]?.n ?? 0) >= limits.maxMediaFilesPerSite) throw badRequest(`This website has reached its media limit (${limits.maxMediaFilesPerSite} files)`);
+    if (Number(usage[0]?.bytes ?? 0) + input.data.length > limits.maxMediaBytesPerSite) throw badRequest(`This website has reached its storage limit (${Math.round(limits.maxMediaBytesPerSite / MB)} MB)`);
 
     const id = newId("ast");
     const filename = safeFilename(input.filename, EXT_BY_TYPE[info.mimeType]);

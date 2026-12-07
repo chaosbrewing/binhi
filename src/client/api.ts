@@ -3,6 +3,7 @@ import type { TemplateCard } from "../core/templates/library/card.js";
 import type { BrandBindings } from "../core/templates/library/catalog/designs/types.js";
 import type { BrandKitDocument, DesignDocument, PhotoProjectDocument, ProjectKind } from "../core/creative/index.js";
 import type { AuthMethods, OAuthIntent, ProviderStatus, SocialProvider } from "../core/auth.js";
+import type { PaidPlanId, PlanId, PlanLimits } from "../core/plans.js";
 
 export class ApiError extends Error {
   constructor(
@@ -197,17 +198,77 @@ export interface BrandKit {
   updatedAt: string;
 }
 
+/** What the account may hold and what it holds now. The numbers come from the server. */
+export interface PlanSummary {
+  plan: PlanId;
+  limits: PlanLimits;
+  usage: { sites: number; projects: number };
+}
+
+/** AI drafting for the signed-in account (Task 5). `enabled` is false while the feature is off. */
+export interface AiStatus {
+  enabled: boolean;
+  plan: PlanId;
+  used: number;
+  limit: number;
+}
+
+/** What the page needs while the legal pages are published (Task 7); null while they are not. */
+export interface LegalSettings {
+  termsVersion: string;
+  reportAddress: string | null;
+  complaintsAddress: string | null;
+}
+
+/** One legal page as the server sends it (GET /api/legal/:slug), only while the legal pages are published. */
+export interface LegalDocumentText {
+  slug: string;
+  title: string;
+  markdown: string;
+}
+
+/** "Export my data": the file the browser saves, with the name the server gave it. */
+export interface DataExportFile {
+  blob: Blob;
+  filename: string;
+}
+
 export const api = {
-  me: () => request<{ user: User | null; signupEnabled: boolean }>("GET", "/api/auth/me"),
+  me: () => request<{ user: User | null; signupEnabled: boolean; plansEnforced?: boolean; termsRequired?: boolean; legal?: LegalSettings | null }>("GET", "/api/auth/me"),
   authProviders: () => request<{ providers: ProviderStatus[] }>("GET", "/api/auth/providers"),
   authMethods: () => request<AuthMethods>("GET", "/api/auth/methods"),
   startOAuth: (provider: SocialProvider, intent: OAuthIntent) =>
     request<{ redirectUrl: string }>("POST", `/api/auth/${provider}/start`, { intent }),
   reauthenticate: (password: string) => request<{ ok: true }>("POST", "/api/auth/reauth", { password }),
   unlinkIdentity: (id: string) => request<{ ok: true }>("DELETE", `/api/auth/identities/${encodeURIComponent(id)}`),
-  signup: (email: string, password: string, displayName: string) => request<{ user: User }>("POST", "/api/auth/signup", { email, password, displayName }),
-  login: (email: string, password: string) => request<{ user: User }>("POST", "/api/auth/login", { email, password }),
+  /** `acceptTerms` is the terms version the person agreed to on the sign-up page; sent only when the box was ticked. */
+  signup: (email: string, password: string, displayName: string, acceptTerms?: string) =>
+    request<{ user: User; termsRequired?: boolean }>("POST", "/api/auth/signup", { email, password, displayName, ...(acceptTerms !== undefined ? { acceptTerms } : {}) }),
+  login: (email: string, password: string) => request<{ user: User; termsRequired?: boolean }>("POST", "/api/auth/login", { email, password }),
+  legalText: (slug: string) => request<LegalDocumentText>("GET", `/api/legal/${encodeURIComponent(slug)}`),
+  acceptTerms: (version: string) => request<{ ok: true; termsRequired: false }>("POST", "/api/account/terms", { version }),
+  exportData: async (): Promise<DataExportFile> => {
+    let res: Response;
+    try {
+      res = await fetch("/api/account/export", { credentials: "same-origin", headers: { "x-binhi-request": "editor" } });
+    } catch {
+      throw new ApiError(0, "OFFLINE", "You appear to be offline. Try again when the connection returns.");
+    }
+    if (!res.ok) {
+      const err = (safeJson(await res.text()) as { error?: { code?: string; message?: string } } | null)?.error;
+      throw new ApiError(res.status, err?.code ?? "ERROR", err?.message ?? `Request failed (${res.status})`);
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "binhi-export.json";
+    return { blob: await res.blob(), filename: name };
+  },
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout"),
+  plan: () => request<PlanSummary>("GET", "/api/account/plan"),
+  aiStatus: () => request<AiStatus>("GET", "/api/ai/status"),
+  /** Whether billing is on for this deployment (Task 6). Off by default; a failure counts as off. */
+  billingStatus: () => request<{ enabled: boolean; subscribed?: boolean }>("GET", "/api/billing/status"),
+  checkout: (plan: PaidPlanId, renewalConfirmed: boolean) => request<{ url: string }>("POST", "/api/billing/checkout", { plan, renewalConfirmed }),
+  portal: () => request<{ url: string }>("POST", "/api/billing/portal"),
+  aiDraft: (sentence: string, signal?: AbortSignal) => request<{ projectId: string; remaining: number }>("POST", "/api/ai/drafts", { sentence }, { signal }),
   deleteAccount: (password?: string) => request<{ ok: true }>("DELETE", "/api/auth/account", password ? { password } : undefined),
   templates: () => request<{ templates: TemplateSummary[] }>("GET", "/api/templates"),
   templateTaxonomy: () => request<TemplateTaxonomy>("GET", "/api/template-library/taxonomy"),

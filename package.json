@@ -19,6 +19,9 @@
     "test:unit": "vitest run tests/unit",
     "test:e2e": "node --import tsx e2e/run.ts",
     "test:e2e:studio": "node --import tsx e2e/studio.ts",
+    "test:e2e:onboarding": "node --import tsx e2e/onboarding.ts",
+    "test:e2e:ai": "node --import tsx e2e/ai.ts",
+    "test:e2e:legal": "node --import tsx e2e/legal.ts",
     "test:e2e:templates": "node --import tsx e2e/templates.ts",
     "templates:assets": "node --import tsx scripts/templates/build-assets.ts",
     "templates:assets:check": "node --import tsx scripts/templates/build-assets.ts --check",
@@ -29,11 +32,12 @@
     "db:compat": "node scripts/check-migration-compat.mjs",
     "test:e2e:remote": "node --import tsx e2e/run.ts --remote",
     "smoke": "node scripts/smoke.mjs",
-    "db:check": "node --import tsx scripts/db-check.ts"
+    "db:check": "node --import tsx scripts/db-check.ts",
+    "purge:deleted": "node --import tsx scripts/purge-deleted.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.1",
-    "@fastify/static": "^8.0.1",
+    "@fastify/static": "10.1.7",
     "dotenv": "^17.2.2",
     "drizzle-orm": "^0.36.1",
     "fastify": "^5.0.0",

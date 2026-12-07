@@ -6,6 +6,7 @@ import { relative } from "../../utils/relativeTime.js";
 import { useToast } from "../../components/Toast.js";
 import { I } from "../../components/Icons.js";
 import { StudioShell } from "../StudioShell.js";
+import { signals } from "../../onboarding/signals.js";
 
 export function DesignStudioHome() {
   const navigate = useNavigate();
@@ -15,6 +16,7 @@ export function DesignStudioHome() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [custom, setCustom] = useState({ width: 1080, height: 1080 });
+  const [name, setName] = useState("");
 
   useEffect(() => {
     Promise.all([api.projects("design"), api.projects("design-template")])
@@ -25,15 +27,18 @@ export function DesignStudioHome() {
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load your designs"));
   }, []);
 
-  const start = async (name: string, width: number, height: number) => {
+  const start = async (fallbackName: string, width: number, height: number) => {
+    const projectName = name.trim().slice(0, 80) || fallbackName;
     setBusy(true);
     setError(null);
     try {
-      const { project } = await api.createProject("design", name, createDesignDocument(width, height));
+      const { project } = await api.createProject("design", projectName, createDesignDocument(width, height));
       toast("Design created", "success");
+      signals.designCreated(project.id);
       navigate(`/studio/design/${project.id}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Could not create the design");
+      signals.designCreateFailed(e instanceof Error ? e.message : "Could not create the design");
       setBusy(false);
     }
   };
@@ -50,9 +55,11 @@ export function DesignStudioHome() {
     setBusy(true);
     try {
       const { project } = await api.duplicateProject(t.id, { kind: "design", name: t.name });
+      signals.designCreated(project.id);
       navigate(`/studio/design/${project.id}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not start from this template");
+      signals.designCreateFailed(e instanceof Error ? e.message : "Could not start from this template");
       setBusy(false);
     }
   };
@@ -70,6 +77,11 @@ export function DesignStudioHome() {
           <Link to="/" className="btn btn-ghost"><span aria-hidden="true">←</span> Today</Link>
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
+        <section aria-labelledby="name-heading" className="design-presets">
+          <h2 id="name-heading" className="studio-eyebrow">Name</h2>
+          <label className="photo-field">Design name (optional)<input value={name} maxLength={80} placeholder="Named after the size you pick" autoComplete="off" onChange={(e) => setName(e.target.value)} /></label>
+          <p className="small muted">Pick a size below to create the design. You can rename it at any time from the editor.</p>
+        </section>
         {groups.map((group) => (
           <section key={group} aria-labelledby={`preset-${group}`} className="design-presets">
             <h2 id={`preset-${group}`} className="studio-eyebrow">{group}</h2>

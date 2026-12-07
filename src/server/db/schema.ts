@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, integer, jsonb, index, uniqueIndex, customType, boolean } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, jsonb, index, uniqueIndex, customType, boolean, date } from "drizzle-orm/pg-core";
 
 /**
  * BINHI persistence. Every table is prefixed `binhi_` so the schema can live
@@ -22,6 +22,15 @@ export const users = pgTable(
     displayName: text("display_name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    /** When the account accepted the terms version below (Task 7). Null: never accepted (every account before the legal pages existed). */
+    termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
+    /** The BINHI_TERMS_VERSION the account accepted. The terms are required again whenever this differs from the current version. */
+    termsVersion: text("terms_version"),
+    /**
+     * When the purge for deleted accounts removed this account's content (Task 7). The row itself is kept, anonymised, only
+     * while billing records that point at it are kept (KEEP_BILLING_RECORDS); otherwise the purge deletes the row.
+     */
+    purgedAt: timestamp("purged_at", { withTimezone: true }),
   },
   (t) => ({ emailIdx: uniqueIndex("binhi_users_email_idx").on(t.email) }),
 );
@@ -318,3 +327,76 @@ export const authGrants = pgTable("binhi_auth_grants", {
   sessionId: text("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 }, t => ({ expiry: index("binhi_auth_grants_expiry_idx").on(t.expiresAt) }));
+
+/**
+ * One row per account that has (or had) a paid plan. Written only by the billing code
+ * that handles verified provider events (a later change); this table holds no card data.
+ * An account with no row is on legacy or free by its age (see src/core/plans.ts).
+ */
+export const subscriptions = pgTable(
+  "binhi_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** "plus" or "pro". Checked in code, not by the database, so a plan can be added without a migration. */
+    plan: text("plan").notNull(),
+    /** "active", "past_due" or "canceled". */
+    status: text("status").notNull(),
+    provider: text("provider"),
+    providerCustomerId: text("provider_customer_id"),
+    providerSubscriptionId: text("provider_subscription_id"),
+    currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+    cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+    /** Set when the status first becomes past due, kept on repeated failures, cleared on payment. */
+    pastDueSince: timestamp("past_due_since", { withTimezone: true }),
+    /** Time of the newest provider event applied, so older events that arrive late are ignored. */
+    lastEventAt: timestamp("last_event_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ userIdx: uniqueIndex("binhi_subscriptions_user_idx").on(t.userId) }),
+);
+
+/**
+ * One row per AI draft (Task 5). It holds counts and ids only: never the
+ * sentence, the model's answers or the drafted document. A row counts against
+ * the daily allowance and the group cap from the moment it is inserted.
+ */
+export const aiUsage = pgTable(
+  "binhi_ai_usage",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** "free" or "paid": which shared daily cap the draft counts against. */
+    aiGroup: text("ai_group").notNull(),
+    /** The UTC day the draft was reserved on. */
+    day: date("day", { mode: "string" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** "reserved" while the draft runs, then "ok", "failed" or "cancelled". */
+    outcome: text("outcome").notNull().default("reserved"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    projectId: text("project_id"),
+  },
+  (t) => ({
+    userDayIdx: index("binhi_ai_usage_user_day_idx").on(t.userId, t.day),
+    groupDayIdx: index("binhi_ai_usage_group_day_idx").on(t.aiGroup, t.day),
+  }),
+);
+
+/**
+ * One row per billing event received from the provider (Task 6). It exists so that the same event delivered twice
+ * is applied once: the provider's event id is unique. It holds no account id, no card data and no raw body.
+ * `processed_at` is set only when the event changed a subscription; an event that was stale, or for an unknown or
+ * deleted account, is recorded as received and stays null.
+ */
+export const billingEvents = pgTable(
+  "binhi_billing_events",
+  {
+    id: text("id").primaryKey(),
+    providerEventId: text("provider_event_id").notNull(),
+    type: text("type").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (t) => ({ eventIdx: uniqueIndex("binhi_billing_events_provider_event_idx").on(t.providerEventId) }),
+);
