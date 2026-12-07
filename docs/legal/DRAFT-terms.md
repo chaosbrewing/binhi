@@ -45,7 +45,7 @@ Do not use BINHI to: break the law; publish content that is illegal, hateful, de
 
 ## 7. Our service
 
-We work to keep BINHI available but do not promise it will always be available, error-free or free of loss. Keep your own copies of anything important. [An export of your data is planned and is not in the app yet; say here how to ask for one until it exists.] We may change, add or remove features. If we remove a paid feature you are using, we will [REFUND THE UNUSED PART OF THE PERIOD: CONFIRM]. We will not offer only a credit unless you choose one.
+We work to keep BINHI available but do not promise it will always be available, error-free or free of loss. Keep your own copies of anything important. You can download a copy of your account details, websites, projects, brand kits and template favourites at any time from your account page ("Export my data"). Media files are listed with their addresses, not included in the file. We may change, add or remove features. If we remove a paid feature you are using, we will [REFUND THE UNUSED PART OF THE PERIOD: CONFIRM]. We will not offer only a credit unless you choose one.
 
 ## 8. Ending things
 

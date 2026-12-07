@@ -58,7 +58,7 @@ BINHI sets one cookie that is needed to keep you signed in (`binhi_session`, up 
 
 ## 7. Your choices and rights
 
-You can see your account details and delete your account from your account page. Changing your name or email and exporting your data are not in the app yet [FEATURES PLANNED: until they exist, say here how to ask us to do it]. [RIGHTS UNDER APPLICABLE LAW: ACCESS, CORRECTION, DELETION, OBJECTION, COMPLAINT TO THE REGULATOR: CONFIRM WHICH LAW APPLIES, E.g. PHILIPPINES DATA PRIVACY ACT, GDPR.] To use a right, write to [CONTACT EMAIL]. We may ask you to prove it is your account. We will answer within [PERIOD], and if we refuse we will say why.
+You can see your account details and delete your account from your account page. You can download a copy of your account details, websites, projects, brand kits and template favourites from your account page ("Export my data"); media files are listed with their addresses, not included. Changing your name or email is not in the app yet [FEATURE PLANNED: until it exists, say here how to ask us to do it]. [RIGHTS UNDER APPLICABLE LAW: ACCESS, CORRECTION, DELETION, OBJECTION, COMPLAINT TO THE REGULATOR: CONFIRM WHICH LAW APPLIES, E.g. PHILIPPINES DATA PRIVACY ACT, GDPR.] To use a right, write to [CONTACT EMAIL]. We may ask you to prove it is your account. We will answer within [PERIOD], and if we refuse we will say why.
 
 **Complaints.** Write to [PRIVACY COMPLAINTS ADDRESS]. We aim to confirm we have it within [2] business days and give an update within [10] business days. [PROPOSED.] If you are not satisfied you may contact [REGULATOR FOR YOUR COUNTRY]. You do not have to use our process first.
 
