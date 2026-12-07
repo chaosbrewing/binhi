@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { api, ApiError, type LegalDocumentText } from "../api.js";
 import { useAuth } from "../auth/AuthContext.js";
@@ -134,17 +134,23 @@ export function LegalPage({ slug }: { slug: LegalSlug }) {
   const [doc, setDoc] = useState<LegalDocumentText | null>(null);
   const [error, setError] = useState<string | null>(null);
   const published = !loading && !!legal;
+  // The routes reuse this component for every slug, so a reply can arrive after the person has moved to another
+  // legal page (or retried). Only the latest request may set the text or the error.
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const request = ++latest.current;
     setError(null);
     setDoc(null);
     try {
-      setDoc(await api.legalText(slug));
+      const text = await api.legalText(slug);
+      if (request === latest.current) setDoc(text);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not load this page. Try again.");
+      if (request === latest.current) setError(err instanceof ApiError ? err.message : "Could not load this page. Try again.");
     }
   }, [slug]);
   useEffect(() => {
     if (published) void load();
+    return () => { latest.current++; };
   }, [published, load]);
 
   if (loading) return <div className="page-loading" role="status">Loading…</div>;

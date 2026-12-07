@@ -264,6 +264,49 @@ describe("legal page loading (Task 7 fix 1)", () => {
   });
 });
 
+describe("legal page switching (Codex review, PR 19)", () => {
+  // main.tsx reuses one LegalPage for every slug, so the component stays mounted while the slug prop changes.
+  const renderSlug = (slug: "terms" | "privacy") =>
+    act(() => root.render(createElement(MemoryRouter, { key: "same", initialEntries: ["/legal"] },
+      createElement(Routes, null, createElement(Route, { path: "/legal", element: createElement(LegalPage, { slug }) })))));
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+
+  it("a slow reply for the previous page does not replace the page the person moved to", async () => {
+    auth = { loading: false, legal: LEGAL };
+    const terms = deferred<unknown>();
+    api.legalText.mockImplementation((slug: string) =>
+      slug === "terms" ? terms.promise : Promise.resolve({ slug: "privacy", title: "Privacy", markdown: "# Privacy text" }));
+    renderSlug("terms");
+    await flush();
+    renderSlug("privacy");
+    await flush();
+    expect(q("h1")?.textContent).toBe("Privacy text");
+    terms.resolve({ slug: "terms", title: "Terms", markdown: "# Terms text" });
+    await flush();
+    expect(q("h1")?.textContent).toBe("Privacy text");
+  });
+
+  it("a late failure for the previous page does not show an alert over the page the person moved to", async () => {
+    auth = { loading: false, legal: LEGAL };
+    const terms = deferred<unknown>();
+    api.legalText.mockImplementation((slug: string) =>
+      slug === "terms" ? terms.promise : Promise.resolve({ slug: "privacy", title: "Privacy", markdown: "# Privacy text" }));
+    renderSlug("terms");
+    await flush();
+    renderSlug("privacy");
+    await flush();
+    terms.reject(new ApiError(500, "INTERNAL", "Server broke"));
+    await flush();
+    expect(q("[role='alert']")).toBeNull();
+    expect(q("h1")?.textContent).toBe("Privacy text");
+  });
+});
+
 describe("legal page text", () => {
   const text = { slug: "x", title: "X", source: "test", markdown: "# Title\n\nRun by [COMPANY LEGAL NAME]. Write to [REPORT ADDRESS] or [COMPLAINTS ADDRESS].\n\n| A | B |\n|---|---|\n| 1 | 2 |\n" };
 
