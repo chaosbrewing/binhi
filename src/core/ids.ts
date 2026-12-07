@@ -13,7 +13,28 @@ function randomBytes(n: number): Uint8Array {
   return out;
 }
 
+/** Set only while an operation is applied (see withIdSource): lets the editor and the server mint the same ids. */
+let source: ((prefix: string, length: number) => string) | null = null;
+
 export function newId(prefix: string, length = 10): string {
+  return source ? source(prefix, length) : randomId(prefix, length);
+}
+
+/**
+ * Runs fn with every newId call answered by src (synchronous code only). Used by applyOperation so the ids an
+ * operation mints on the editor can be replayed exactly on the server.
+ */
+export function withIdSource<T>(src: (prefix: string, length: number) => string, fn: () => T): T {
+  const previous = source;
+  source = src;
+  try {
+    return fn();
+  } finally {
+    source = previous;
+  }
+}
+
+export function randomId(prefix: string, length = 10): string {
   const bytes = randomBytes(length);
   let s = "";
   for (let i = 0; i < length; i++) s += ALPHABET[(bytes[i] ?? 0) % ALPHABET.length];

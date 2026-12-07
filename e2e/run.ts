@@ -142,6 +142,14 @@ async function runKeyboardJourney(browser: import("playwright").Browser, step: (
       throw new Error(`keyboard text edit did not render (input=${JSON.stringify(await textArea.inputValue())}; headings=${JSON.stringify(await frame.locator("h1,h2,h3,h4").allTextContents())}; savedText=${JSON.stringify(JSON.stringify(persisted?.document).includes("Keyboard-edited headline"))})`);
     }
     await waitForSaved(page);
+    // The edit to the just-inserted heading must reach the server, not only the canvas (launch blocker h: before the
+    // fix the server rejected it with 422 and the editor reloaded without it).
+    {
+      const siteId = /site_[a-z0-9]+/.exec(page.url())![0];
+      const saved = await page.evaluate(async (id) => (await (await fetch(`/api/sites/${id}`, { headers: { "x-binhi-request": "editor" } })).json()).site, siteId);
+      assert(JSON.stringify(saved?.document).includes("Keyboard-edited headline"), "the keyboard edit to the just-inserted heading is saved on the server");
+      assert(await editedHeading.isVisible(), "the keyboard edit is still on the canvas after saving");
+    }
 
     // Exercise the editor's undo shortcut without a mouse.
     const historyButton = page.getByRole("button", { name: "History" });

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import {
-  applyOperations,
+  applyOperation,
   findNode,
   OperationError,
   validateForPublish,
@@ -197,13 +197,24 @@ export class EditorStore {
     if (!ops.length) return [];
     try {
       const before = this.state.document;
-      const result = applyOperations(before, ops);
+      // Apply one at a time so each queued op carries the ids it minted here (mintedIds): the server then mints
+      // the same ids, and a later edit to a just-inserted element names an element the server has.
+      let document = before;
+      const createdIds: string[] = [];
+      const queued: Operation[] = [];
+      for (const op of ops) {
+        const r = applyOperation(document, op);
+        document = r.document;
+        createdIds.push(...r.createdIds);
+        queued.push(r.mintedIds.length ? ({ ...op, mintedIds: r.mintedIds } as Operation) : op);
+      }
+      const result = { document, createdIds };
       if (opts.history !== false) {
         this.undoStack.push(before);
         if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
         this.redoStack = [];
       }
-      this.pendingOps.push(...ops);
+      this.pendingOps.push(...queued);
       const selection = opts.select && result.createdIds.length ? [result.createdIds[0]!] : this.pruneSelection(result.document);
       this.set({
         document: result.document,
