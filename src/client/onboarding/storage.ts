@@ -27,10 +27,13 @@ type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export class OnboardingStorage {
   private memory = new Map<string, string>();
+  /** Keys whose last write did not reach the backing store: their in-memory value is newer and wins until a write succeeds. */
+  private unsaved = new Set<string>();
 
   constructor(private readonly backing: () => StorageLike | null = defaultBacking) {}
 
   private read(key: string): string | null {
+    if (this.unsaved.has(key)) return this.memory.get(key) ?? null;
     try {
       const store = this.backing();
       if (store) return store.getItem(key);
@@ -43,9 +46,16 @@ export class OnboardingStorage {
   private write(key: string, value: string): void {
     this.memory.set(key, value);
     try {
-      this.backing()?.setItem(key, value);
+      const store = this.backing();
+      if (!store) {
+        this.unsaved.add(key);
+        return;
+      }
+      store.setItem(key, value);
+      this.unsaved.delete(key);
     } catch {
-      /* quota or disabled: the in-memory copy still serves this session */
+      /* quota or disabled: the in-memory copy still serves this session, and reads prefer it */
+      this.unsaved.add(key);
     }
   }
 

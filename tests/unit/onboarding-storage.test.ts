@@ -90,4 +90,29 @@ describe("onboarding storage", () => {
     store.map.set(PREFS_KEY, "garbage");
     expect(s.loadPrefs()).toEqual({ reduceTransparency: false });
   });
+  it("after a failed write (storage full), reads return the newer in-memory value, not the stale stored one, until a write succeeds", () => {
+    const store = memoryStore();
+    let full = false;
+    const backing = {
+      getItem: store.getItem,
+      removeItem: store.removeItem,
+      setItem: (k: string, v: string) => {
+        if (full) throw new Error("QuotaExceededError");
+        store.setItem(k, v);
+      },
+    };
+    const s = new OnboardingStorage(() => backing);
+    const started = reduce(initialState(), { type: "start" });
+    s.saveState("user-1", started);
+    full = true;
+    const skipped = reduce(started, { type: "skipTutorial" });
+    s.saveState("user-1", skipped);
+    expect(store.map.get(stateKey("user-1"))).toBe(JSON.stringify(started));
+    expect(s.loadState("user-1")).toEqual(skipped);
+    full = false;
+    s.saveState("user-1", skipped);
+    expect(store.map.get(stateKey("user-1"))).toBe(JSON.stringify(skipped));
+    store.map.set(stateKey("user-1"), JSON.stringify(started));
+    expect(s.loadState("user-1")).toEqual(started);
+  });
 });
