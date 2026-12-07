@@ -84,10 +84,11 @@ export function DesignEditor() {
       const target = e.target as HTMLElement | null;
       // Save works from anywhere, including while typing in a field.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void editor.saveNow(); return; }
-      // A key another control already handled, or pressed in a menu or the open Help popover (or on its button),
-      // belongs to that control: it must never nudge or delete the layer behind it.
+      // A key another control already handled, or pressed in a menu, a dialog (the tutorial step card and its
+      // completion dialog included), or the open Help popover (or on its button), belongs to that control:
+      // it must never nudge or delete the layer behind it.
       if (e.defaultPrevented) return;
-      if (target?.closest?.('[role="menu"], .onb-popover, #onb-help-button[aria-expanded="true"]')) return;
+      if (target?.closest?.('[role="menu"], [role="dialog"], .onb-popover, .onb-card, .onb-dialog, #onb-help-button[aria-expanded="true"]')) return;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) editor.redo(); else editor.undo(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); editor.redo(); return; }

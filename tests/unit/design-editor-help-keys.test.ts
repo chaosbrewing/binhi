@@ -144,3 +144,26 @@ describe("design editor keys while the Help menu is open (final review finding 1
     expect(updateProject).not.toHaveBeenCalled();
   });
 });
+
+describe("design editor keys inside the tutorial step card or completion dialog (Codex review, PR 19)", () => {
+  // The tutorial card (StepLayer: .onb-card, role="dialog" aria-modal="false") and the completion dialog
+  // (Panels: .onb-dialog, role="dialog") only intercept Escape and Tab. A stand-in with the same class and
+  // role is mounted beside the editor so the window listener sees a key whose target sits inside it.
+  const surfaces = [
+    ["the tutorial step card", '<div class="onb-card onb-shell" role="dialog" aria-modal="false"><button type="button">Next</button></div>'],
+    ["the completion dialog", '<div class="onb-dialog onb-shell" role="dialog" aria-modal="true"><button type="button">Done</button></div>'],
+  ] as const;
+  const cases = ["Backspace", "Delete", "ArrowLeft", "ArrowDown"].flatMap((key) => surfaces.map(([name, html]) => [key, name, html] as const));
+  it.each(cases)("%s pressed in %s does not delete or move the selected layer", async (key, _name, html) => {
+    const wrap = document.createElement("div");
+    wrap.innerHTML = html;
+    document.body.appendChild(wrap);
+    const button = wrap.querySelector<HTMLElement>("button")!;
+    button.focus();
+    await press(button, key);
+    expect(layerEl(), "the layer still exists").not.toBeNull();
+    expect({ left: layerEl()!.style.left, top: layerEl()!.style.top }).toEqual({ left: "100px", top: "120px" });
+    await act(() => { vi.advanceTimersByTime(2000); });
+    expect(updateProject).not.toHaveBeenCalled();
+  });
+});
