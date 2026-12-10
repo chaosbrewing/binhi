@@ -12,7 +12,7 @@ vi.mock("../../src/client/api.js", () => ({
 }));
 
 import { EditorStore } from "../../src/client/editor/store.js";
-import { createSiteDocument } from "../../src/core/index.js";
+import { applyOperations, createSiteDocument, findNode, type Operation } from "../../src/core/index.js";
 
 function makeStore() {
   const document = createSiteDocument("blank", "Store Test");
@@ -41,6 +41,21 @@ describe("EditorStore autosave", () => {
     expect(batch.batchId.length).toBeGreaterThanOrEqual(8);
     expect(store.getState().saveState).toBe("saved");
     expect(store.getState().revision).toBe(1);
+  });
+
+  it("an element inserted and edited before the first save is saved with the edit (launch blocker h)", async () => {
+    const store = makeStore();
+    const original = store.getState().document;
+    applyOps.mockResolvedValue({ revision: 1, createdIds: [], replayed: false });
+    const section = store.page.sections[0]!;
+    const [id] = store.dispatch([{ type: "insertComponent", target: { parentId: section.id }, componentType: "paragraph" }], { select: true })!;
+    store.dispatch([{ type: "updateProps", nodeId: id!, props: { text: "Typed right after inserting" } }]);
+    await vi.advanceTimersByTimeAsync(800);
+    const [, batch] = applyOps.mock.calls[0] as [string, { ops: Operation[] }];
+    // The server applies the queued ops to its own copy: the edit must land on the element it created.
+    const server = applyOperations(original, batch.ops);
+    expect(findNode(server.document, id!)!.node.props.text).toBe("Typed right after inserting");
+    expect(server.document).toEqual(store.getState().document);
   });
 
   it("rejects invalid edits locally without queuing anything", async () => {

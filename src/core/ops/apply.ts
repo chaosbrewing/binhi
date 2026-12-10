@@ -8,9 +8,9 @@ import {
   NodeSchema,
   TextStyle as TextStyleSchema,
 } from "../schema/document.js";
-import { cloneDocument, findNode, findPage, siblingsOf, collectIds, isDescendant, type FoundNode } from "../schema/traverse.js";
+import { cloneDocument, findNode, findPage, siblingsOf, collectIds, allNodes, isDescendant, type FoundNode } from "../schema/traverse.js";
 import { canContain, getDefinition, makeNode, validateProps } from "../registry/components.js";
-import { newId } from "../ids.js";
+import { newId, randomId, withIdSource } from "../ids.js";
 import { Operation as OperationSchema, type Operation } from "./operations.js";
 
 export class OperationError extends Error {
@@ -33,6 +33,8 @@ export interface ApplyResult {
   document: SiteDocument;
   /** Ids of nodes created by the operation (for selection after insert/paste/duplicate). */
   createdIds: string[];
+  /** Every id the operation minted, in order. The editor sends them as the operation's mintedIds. */
+  mintedIds: string[];
 }
 
 function fail(code: OperationError["code"], message: string): never {
@@ -133,7 +135,49 @@ function bounds(nodes: { p: Placement }[]) {
   return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
+/** Every id in use in the document: pages, nodes (header and footer included) and reusable sections with their nodes. */
+function takenIds(doc: SiteDocument): Set<string> {
+  const ids = new Set<string>();
+  doc.pages.forEach((p) => ids.add(p.id));
+  allNodes(doc).forEach((n) => ids.add(n.id));
+  (doc.reusableSections ?? []).forEach((r) => {
+    ids.add(r.id);
+    collectIds(r.node).forEach((id) => ids.add(id));
+  });
+  return ids;
+}
+
+/**
+ * Applies one operation. The ids it mints come from op.mintedIds when given (each must have the prefix the
+ * operation asks for and be unused in the document, and the count must match exactly), otherwise at random.
+ * Either way the result lists them, so the editor can send them and the server mints the same ones.
+ */
 export function applyOperation(input: SiteDocument, rawOp: Operation): ApplyResult {
+  const supplied = (rawOp as { mintedIds?: unknown }).mintedIds as string[] | undefined;
+  const minted: string[] = [];
+  let taken: Set<string> | null = null;
+  let next = 0;
+  const source = (prefix: string, length: number): string => {
+    if (!supplied) {
+      const id = randomId(prefix, length);
+      minted.push(id);
+      return id;
+    }
+    const id = supplied[next++];
+    if (id === undefined) fail("INVALID", "mintedIds: fewer ids than the operation creates");
+    if (!id.startsWith(`${prefix}_`)) fail("INVALID", "mintedIds: an id does not match what the operation creates");
+    taken ??= takenIds(input);
+    if (taken.has(id)) fail("INVALID", `mintedIds: ${id} is already in use`);
+    taken.add(id);
+    minted.push(id);
+    return id;
+  };
+  const result = withIdSource(source, () => applyUnpinned(input, rawOp));
+  if (supplied && next !== supplied.length) fail("INVALID", "mintedIds: more ids than the operation creates");
+  return { ...result, mintedIds: minted };
+}
+
+function applyUnpinned(input: SiteDocument, rawOp: Operation): Omit<ApplyResult, "mintedIds"> {
   // Parse first so defaults (breakpoint, offsets, placement z/rotation) are
   // always present, whether the op came from the network or the editor.
   const parsed = OperationSchema.safeParse(rawOp);
@@ -591,12 +635,14 @@ export function applyOperation(input: SiteDocument, rawOp: Operation): ApplyResu
 export function applyOperations(doc: SiteDocument, ops: Operation[]): ApplyResult {
   let current = doc;
   const created: string[] = [];
+  const minted: string[] = [];
   for (const op of ops) {
     const r = applyOperation(current, op);
     current = r.document;
     created.push(...r.createdIds);
+    minted.push(...r.mintedIds);
   }
-  return { document: current, createdIds: created };
+  return { document: current, createdIds: created, mintedIds: minted };
 }
 
 export function validateDocument(doc: unknown): SiteDocument {

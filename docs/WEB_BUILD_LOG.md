@@ -496,3 +496,38 @@ Three P2 findings from the Codex code review on PR 19, all confirmed in the code
 - Onboarding storage (`src/client/onboarding/storage.ts`): after a failed `setItem` (storage full), `read()` still returned the stale stored value because `getItem` kept working, so progress made in the session was lost when the tutorial remounted. Keys whose last write failed are now read from memory until a write succeeds. Test: `tests/unit/onboarding-storage.test.ts` (1 red before, green after).
 - Design editor shortcuts (`src/client/studio/design/DesignEditor.tsx`): Delete, Backspace and the arrow keys pressed inside the tutorial step card (`.onb-card`) or the completion dialog (`.onb-dialog`) reached the selected layer. The exclusion selector now also covers `[role="dialog"]`, `.onb-card` and `.onb-dialog`. Test: `tests/unit/design-editor-help-keys.test.ts` (8 red before, green after; the surfaces are stand-ins with the same class and role).
 - Legal page switching (`src/client/legal/LegalPage.tsx`): a slow reply or failure for the previous slug could replace the page the person moved to. Only the latest request may set the text or the error. Test: `tests/unit/legal-ui.test.ts` (2 red before, green after). This path only runs while `BINHI_LEGAL_PUBLISHED` is true.
+
+## Launch blocker fixes (2026-12-07)
+
+Cloud session, Node 22.23.5, PostgreSQL 16, 4 CPUs, branch `claude/project-thread-x6xlc1` from `main` at `1db44ef`. Chromium was the preinstalled build reached through `PLAYWRIGHT_BROWSERS_PATH` and `PLAYWRIGHT_CHROMIUM_PATH`; no repository file was changed for that.
+
+**Blocker (h), the keyboard journey, commit `2158197`.** The fix follows the investigation's first recommendations: ids are pinned in the queued operations and the server checks them. Every operation now returns the ids it minted (`mintedIds`, in order, through `withIdSource` in `src/core/ids.ts`). The editor applies operations one at a time and queues each with its `mintedIds`. When an operation carries `mintedIds`, `applyOperation` mints exactly those, and refuses (422 INVALID) an id with the wrong prefix, an id already used in the document (pages, nodes, header, footer, reusable sections), or a count that differs from what the operation creates. An operation without `mintedIds` mints random ids as before, so older clients and the desktop keep working. This covers every op that mints ids, not only `insertComponent`: `insertNode`, `duplicateNode`, `pasteNodes`, `groupNodes`, `addPage`, `insertReusableSection`, and `deleteNode` of the last section. `e2e/run.ts` now asserts that the keyboard edit to the just-inserted heading is saved on the server.
+
+| Run | Code | Load | Runs | Passed | Failure |
+|---|---|---|---|---|---|
+| keyboard journey (`npm run test:e2e`) with the new server assertion | `main` `1db44ef` (old code) | 4 busy loops on 4 CPUs | 15 | 0 | "the keyboard edit to the just-inserted heading is saved on the server", every run |
+| same | fix (`2158197`) | same | 15 | 15 | none |
+
+On the old code the canvas showed the edit and the run reached the new assertion, so the earlier `#c-text` timeout was only the visible part: the edit was lost every time, not some of the time. New unit tests: `tests/unit/minted-ids.test.ts` (11) and one in `tests/unit/store.test.ts`, which fails on the old store.
+
+**Blocker (f), commit `7dfbc30`.** Factual corrections only, wording still for counsel: terms section 7 and privacy section 7 (drafts and their server copies, which `tests/unit/legal-text.test.ts` keeps equal) now describe "Export my data"; the subprocessors OpenAI row says the route is built. Version stays `DRAFT-0.1`; `LEGAL_APPROVED_VERSION` stays `null`.
+
+**Blocker (g), the whole set on `329d5e1`.**
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | pass |
+| `npm test` | 919 of 919 |
+| `npm run build` | pass |
+| `npm run templates:assets:check` | pass (62 templates) |
+| `npm run db:compat` | exit 0 (0007 and 0008 annotated, review required as before) |
+| `npm run test:e2e` | pass, 15 steps |
+| `npm run test:e2e:studio` | pass, 22 checks |
+| `npm run test:e2e:auth` | pass, 7 checks (synthetic providers) |
+| `npm run test:e2e:onboarding` | pass, 6 behaviours, 5 axe scans, 0 findings |
+| `npm run test:e2e:ai` | pass, 10 checks, 6 axe scans, 0 findings |
+| `npm run test:e2e:legal` | pass, 10 checks, 12 axe scans, 0 findings |
+| `npm run test:e2e:templates` | pass, 77 checks, 62 templates (347 s) |
+| `npm run test:e2e:home-responsive` | pass, against `vite` on port 4321 (the script needs a running client and is not in CI) |
+
+This is the release candidate's set only if nothing else lands before release; rerun it on the commit that is actually deployed.

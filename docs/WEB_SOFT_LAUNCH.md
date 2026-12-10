@@ -38,17 +38,16 @@ These are yours to resolve. Until they are, nobody is charged and AI stays off i
 
 **(f) Purge and the legal drafts.**
 - The purge has never run on real data. The privacy draft says "marked deleted, not erased" and must keep saying it until you have run the purge and a person has checked a real deletion.
-- `DRAFT-terms.md` section 7 and `DRAFT-privacy.md` section 7 say that exporting your data is not in the app yet. It is in the app now (account page, "Your data"). Tell counsel so they can change those sentences.
-- `DRAFT-subprocessors.md` says the OpenAI server route is not built. It is built. Update that row before you rely on the file.
+- Done 2026-12-07 (factual corrections, wording still for counsel): `DRAFT-terms.md` section 7 and `DRAFT-privacy.md` section 7, and their server copies in `src/server/legal/`, now say that "Export my data" on the account page downloads the account details, websites, projects, brand kits and template favourites, with media files listed, not included. The `DRAFT-subprocessors.md` OpenAI row now says the server route is built. Tell counsel these sentences changed.
+- Still for counsel: `DRAFT-privacy.md` sections 2 and 3 say BINHI does not keep "the answer" from OpenAI. The raw answer is not stored, but the design made from it is saved as a project in the person's account. The wording should say that.
 
 **(g) Rerun the whole end-to-end set on the exact release commit.** Several results in `docs/WEB_BUILD_LOG.md` are on older commits. Task 8's results are on one commit (named in the log); the release commit will be a later one.
 
-**(h) The website-editor keyboard test fails sometimes.**
-- `npm run test:e2e` fails now and then with a `TimeoutError` waiting for `#c-text`. The failure is intermittent. It is not fixed.
-- An investigation on 2026-12-07 attributed it to a mismatch between the ids the website editor and the server give to a just-inserted element. An edit to that element is sent with the editor's id, the server rejects it with 422, and the editor reloads the server's state, which removes the edit and the selection. The test passes only when it sees the edit in the short time before that reload.
-- That attribution comes from instrumented runs, not from a fix. It is not proven that this is the only cause, and it is not fully understood. Open points: one other failure (a connection failure) was seen once and never reproduced, whether the desktop app shares the problem was not checked, and whether the other editing operations fail the same way in a browser was not tested.
-- It is tracked separately. The numbers and the unknowns are in `docs/WEB_BUILD_LOG.md`, section "Keyboard e2e investigation (2026-12-07)".
-- Any failure with a different message must be investigated, not set aside. Every failure of this test is recorded, including this one.
+**(h) The website-editor keyboard test failed sometimes. Fixed 2026-12-07, confirm on the release commit.**
+- Cause, now shown by a fix and not only by instrumented runs: operations that create elements minted new random ids on the editor and again on the server. An edit to a just-inserted element reached the server with the editor's id, the server answered 422, and the editor reloaded without the edit.
+- Fix: every operation now reports the ids it minted (`mintedIds`), the editor sends them with the operation, and the server mints exactly those, after checking each has the right prefix, is unused in the document and that the count matches. An operation without `mintedIds` still mints random ids, so older clients keep working.
+- `e2e/run.ts` now also checks that the keyboard edit is saved on the server, not only drawn on the canvas. Under CPU load in a cloud session that check failed 15 of 15 runs on the old code and passed 15 of 15 with the fix. Numbers are in `docs/WEB_BUILD_LOG.md`, section "Launch blocker fixes (2026-12-07)".
+- Still open: the one `ERR_CONNECTION_FAILED` failure (never reproduced) and whether the desktop app, which shares `src/core`, needs the editor side of the fix. The desktop was not checked.
 
 ## 2. What was tested, and what was not
 
