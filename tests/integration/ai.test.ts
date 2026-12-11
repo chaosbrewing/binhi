@@ -15,7 +15,7 @@ import { AiUsageService, RESERVE_LOCK_TIMEOUT_MS, utcDay, type AiGroup } from ".
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import * as schema from "../../src/server/db/schema.js";
-import { DRAFT_NOTICE } from "../../src/core/ai/notice.js";
+import { AI_CONSENT, DRAFT_NOTICE } from "../../src/core/ai/notice.js";
 import { api, signup as realSignup, TEST_DATABASE_URL, testApp, type Session } from "../helpers.js";
 import { DRAFT_TEXT, DRAFT_TITLE, MARKER_KEY, startFakeOpenAi, type FakeOpenAi } from "../fake-openai.js";
 
@@ -560,6 +560,10 @@ describe("odd sentences (review focus 4)", () => {
 
   it("the notice the editor shows is the desktop's text", () => {
     expect(DRAFT_NOTICE).toBe("Drafted by AI. Check every fact, name, date and price.");
+  });
+
+  it("the consent line is the founder-approved wording (launch blocker a) and names where the sentence goes", () => {
+    expect(AI_CONSENT).toBe("Draft with AI sends your description to OpenAI through BINHI's server. BINHI doesn't keep your description, and the draft is saved as a new project in your account. OpenAI may keep the request for up to 30 days to check for abuse and doesn't use it to train its models. Don't include passwords or other people's personal details. Check every fact, name, date and price in the draft.");
   });
 });
 

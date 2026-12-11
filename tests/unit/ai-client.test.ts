@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DISABLED, webAiClient } from "../../src/client/ai/aiClient.js";
 import { ConsentLine } from "../../src/client/ai/ConsentLine.js";
-import { DRAFT_NOTICE } from "../../src/core/ai/notice.js";
+import { AI_CONSENT } from "../../src/core/ai/notice.js";
 
 afterEach(() => vi.unstubAllGlobals());
 const answer = (status: number, body: unknown) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })));
@@ -44,7 +44,8 @@ describe("web AI client status (Task 5)", () => {
 });
 
 describe("consent line", () => {
-  it("shows only the shipped product notice text", () => {
-    expect(renderToStaticMarkup(createElement(ConsentLine, { id: "x" }))).toBe(`<p id="x" class="small ai-consent-line">${DRAFT_NOTICE}</p>`);
+  it("shows only the approved consent text", () => {
+    const escaped = AI_CONSENT.replace(/'/g, "&#x27;");
+    expect(renderToStaticMarkup(createElement(ConsentLine, { id: "x" }))).toBe(`<p id="x" class="small ai-consent-line">${escaped}</p>`);
   });
 });

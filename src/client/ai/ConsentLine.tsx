@@ -1,15 +1,14 @@
-import { DRAFT_NOTICE } from "../../core/ai/notice.js";
+import { AI_CONSENT } from "../../core/ai/notice.js";
 
 /**
- * The line shown next to "Draft with AI" (Task 5). Its wording is only the
- * product text already shipped with the desktop alpha (src/core/ai/notice.ts).
- * No legal draft text is used here: the AI notice in docs/legal is unreviewed.
- * Rendered only when the server says AI drafting is on.
+ * The line shown next to "Draft with AI": says where the sentence goes and what is kept (AI_CONSENT in
+ * src/core/ai/notice.ts, founder-approved 2026-12-07, counsel review still pending). Rendered only when the
+ * server says AI drafting is on.
  */
 export function ConsentLine({ id }: { id: string }) {
   return (
     <p id={id} className="small ai-consent-line">
-      {DRAFT_NOTICE}
+      {AI_CONSENT}
     </p>
   );
 }

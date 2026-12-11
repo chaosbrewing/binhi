@@ -8,14 +8,11 @@ All four flags ship off: `BINHI_AI_ENABLED`, `BINHI_BILLING_ENABLED`, `BINHI_PLA
 
 These are yours to resolve. Until they are, nobody is charged and AI stays off in production.
 
-**(a) AI consent wording.**
-- The shipped consent line says only "Drafted by AI. Check every fact, name, date and price." It does not say that the sentence goes to OpenAI through BINHI's server. It does not say the sentence is not stored.
-- The sentence does go to OpenAI through BINHI's server. BINHI does not store it.
-- The line must say that. A qualified person must review the wording, and you must approve it.
-- The only place the AI notice text lives in the app is `src/core/ai/notice.ts`. The draft wording is in `docs/legal/DRAFT-ai-notice.md` and is not in the app.
-- AI is refused for lack of accepted terms only while `BINHI_LEGAL_PUBLISHED` is true.
-- In production the app refuses to start when `BINHI_AI_ENABLED` is true and `BINHI_LEGAL_PUBLISHED` is not true. So AI can only be on in production after the legal pages are published and people have accepted the terms. Outside production (tests, a developer PC) this check does not apply.
-- **AI must not be turned on in production before this is done.**
+**(a) AI consent wording. Founder-approved 2026-12-07; counsel review still open.**
+- The consent line beside "Draft with AI" and on the AI page is now `AI_CONSENT` in `src/core/ai/notice.ts`: "Draft with AI sends your description to OpenAI through BINHI's server. BINHI doesn't keep your description, and the draft is saved as a new project in your account. OpenAI may keep the request for up to 30 days to check for abuse and doesn't use it to train its models. Don't include passwords or other people's personal details. Check every fact, name, date and price in the draft."
+- The founder approved this wording. What is still needed: a qualified person reviews it, and someone checks OpenAI's data controls page on the day of launch and the BINHI OpenAI account's own data controls (the 30 days and "no training" come from OpenAI's API data controls page, read 2026-12-07).
+- The banner on a drafted design keeps the short `DRAFT_NOTICE` ("Drafted by AI. Check every fact, name, date and price.").
+- In production the app refuses to start when `BINHI_AI_ENABLED` is true and `BINHI_LEGAL_PUBLISHED` is not true. **AI must not be turned on in production before the review is done.**
 
 **(b) Decisions and reviews only you can make.**
 - D-W4: tier names, limits and prices. The names and numbers in the app are placeholders. Every price field is empty on purpose.
