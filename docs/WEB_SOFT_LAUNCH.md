@@ -30,6 +30,7 @@ These are yours to resolve. Until they are, nobody is charged and AI stays off i
 **(d) Replit proxy timing.**
 - One AI draft is expected to take somewhere between 4 and 70 seconds. BINHI's own limits are 30 seconds per call to OpenAI and 70 seconds per request.
 - Nobody has measured whether Replit's Autoscale proxy cuts a long request earlier. See section 6 and measure it before AI is on for anyone.
+- Decided 2026-12-12: measure it with a timing check. The check is built: `GET /api/diag/wait` (`src/server/diag/timing.ts`) and `npm run measure:proxy-timing`. It is off unless the secret `BINHI_TIMING_CHECK_TOKEN` is set. Publishing it and setting the secret both need the founder's go-ahead.
 
 **(e) "How to cancel" copy. Goes to the legal review (D-W6), decided 2026-12-12.** The text on the account page ("Choose Manage billing on this page at any time. Cancelling stops future renewals.") has not been reviewed by anyone.
 
@@ -184,6 +185,18 @@ Two cautions on billing:
 If the OpenAI key leaks: rotate it in the OpenAI project, update the secret in Replit, set `BINHI_AI_ENABLED=false`, and publish. Follow `docs/legal/DRAFT-incident-runbook.md`.
 
 ## 6. Measure the AI request time on Autoscale
+
+**First, the timing check (no AI and no OpenAI cost).** This measures the proxy alone. AI can stay off.
+
+1. Make a random secret of 32 or more letters and digits. Add it in Replit as the secret `BINHI_TIMING_CHECK_TOKEN`, then publish. Without it the check does not exist.
+2. On your own computer, in a checkout of this repository, run `BINHI_TIMING_CHECK_TOKEN=<the same secret> npm run measure:proxy-timing -- https://binhi.replit.app`. Do not put the secret on the command line any other way, and do not paste it in chat.
+3. It asks the site to wait 5, 15, 30, 45, 60, 70, 80 and 100 seconds, one at a time, sending nothing while it waits, the way an AI draft does. Each line says PASS or FAIL, how long it took and the status. The last line says whether waits of 70 seconds or less all passed.
+4. Run it twice: once right after publishing and once after the app has been idle for a while. Write the results in the table below. The output also shows how many addresses arrived in `X-Forwarded-For`, which answers the hop-count question at the end of this section.
+5. Remove the secret in Replit and publish again. Then check that `curl -s -o /dev/null -w "%{http_code}" https://binhi.replit.app/api/diag/wait?seconds=1` prints `404`.
+
+If any wait of 70 seconds or less fails, stop and tell the engineer: AI must not be turned on until BINHI's limits are lowered below the proxy's.
+
+**Then, with AI on**, check real drafts as below.
 
 Do this on the published site, with AI on, using a throwaway account, before anyone else has AI.
 
