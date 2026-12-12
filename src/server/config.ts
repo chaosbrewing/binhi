@@ -85,6 +85,23 @@ const contactAddress = z
     return z.NEVER;
   });
 
+/**
+ * The secret that switches on the proxy timing check (src/server/diag/timing.ts). Unset: the check does not exist.
+ * At least 32 characters of letters, digits, "-" or "_", so it cannot be guessed and fits in a header as it is.
+ */
+const timingToken = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    const t = (v ?? "").trim();
+    if (t === "") return null;
+    if (!/^[A-Za-z0-9_-]{32,200}$/.test(t)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'must be 32 to 200 letters, digits, "-" or "_" (leave it unset to keep the timing check off)' });
+      return z.NEVER;
+    }
+    return t;
+  });
+
 function isEmailAddress(t: string): boolean {
   return t.length <= 254 && /^[^\s@<>()[\]"',;:]+@[^\s@<>()[\]"',;:]+\.[^\s@<>()[\]"',;:]+$/.test(t);
 }
@@ -188,6 +205,8 @@ const Env = z.object({
   BINHI_PURGE_AFTER_DAYS: purgeDays,
   BINHI_REPORT_ADDRESS: contactAddress,
   BINHI_COMPLAINTS_ADDRESS: contactAddress,
+  /** Switches on GET /api/diag/wait for measuring the host's request time limit (blocker d). Unset: off. */
+  BINHI_TIMING_CHECK_TOKEN: timingToken,
 }).superRefine((e, ctx) => {
   // The same production test as the AI settings: resolveHostDefaults has already turned REPLIT_DEPLOYMENT into NODE_ENV=production.
   if (e.BINHI_BILLING_PROVIDER === "fake" && e.NODE_ENV === "production") {
@@ -266,6 +285,8 @@ export type Config = {
   purgeAfterDays?: number | null;
   reportAddress?: string | null;
   complaintsAddress?: string | null;
+  /** The secret for the proxy timing check, or null (off). Never logged, never sent to the page. */
+  timingCheckToken?: string | null;
 };
 
 /**
@@ -346,5 +367,6 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): Config {
     purgeAfterDays: e.BINHI_PURGE_AFTER_DAYS,
     reportAddress: e.BINHI_REPORT_ADDRESS,
     complaintsAddress: e.BINHI_COMPLAINTS_ADDRESS,
+    timingCheckToken: e.BINHI_TIMING_CHECK_TOKEN,
   };
 }

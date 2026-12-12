@@ -4,6 +4,8 @@ import type { SocialProvider, OAuthIntent } from "../../src/core/auth.js";
 import { api, signup, testApp, createSite, type Session } from "../helpers.js";
 import { SyntheticIssuer, fixtureEnv } from "../oauth-fixture.js";
 import { sha } from "../../src/server/auth/oidc.js";
+import { eq } from "drizzle-orm";
+import { users } from "../../src/server/db/schema.js";
 
 let b: BinhiApp;
 const issuer = new SyntheticIssuer();
@@ -43,6 +45,7 @@ async function providerGrant(s: Session, p: SocialProvider, extra: Record<string
   expect(r.headers.location).toBe("/account");
   return cookie(r, "binhi_reauth");
 }
+const verifiedAt = async (userId: string) => (await b.db.select({ at: users.emailVerifiedAt }).from(users).where(eq(users.id, userId)))[0]!.at;
 const methods = async (s: Session) => (await api(b.app, s).get("/api/auth/methods")).json();
 
 describe("additive social authentication and identity safety", () => {
@@ -59,6 +62,21 @@ describe("additive social authentication and identity safety", () => {
     const exchange = issuer.exchanges[0]!;
     expect(sha(exchange.get("code_verifier")!)).toBe(new URL(flow.url).searchParams.get("code_challenge"));
     expect(exchange.get("redirect_uri")).toBe("https://binhi.test/api/auth/google/callback");
+  });
+  it("marks the email verified only from a provider's verified copy of the account's own email (D-W9)", async () => {
+    const social = await session(await finish("google", await start("google"), { sub: "verified-signup", email: "verified-signup@example.invalid" }));
+    expect(await verifiedAt(social.user.id)).toBeInstanceOf(Date);
+    const same = await signup(b.app, "same-inbox@example.invalid");
+    expect(await verifiedAt(same.user.id)).toBeNull();
+    const other = await signup(b.app, "other-inbox@example.invalid");
+    const unverified = await signup(b.app, "unverified-inbox@example.invalid");
+    // A different email, or the same email the provider has not verified, proves nothing about this account's inbox.
+    expect((await finish("google", await start("google", "link", other, await passwordGrant(other)), { sub: "other-inbox", email: "elsewhere@example.invalid" })).headers.location).toBe("/account");
+    expect((await finish("google", await start("google", "link", unverified, await passwordGrant(unverified)), { sub: "unverified-inbox", email: unverified.user.email, email_verified: false })).headers.location).toBe("/account");
+    expect(await verifiedAt(other.user.id)).toBeNull();
+    expect(await verifiedAt(unverified.user.id)).toBeNull();
+    expect((await finish("google", await start("google", "link", same, await passwordGrant(same)), { sub: "same-inbox", email: same.user.email })).headers.location).toBe("/account");
+    expect(await verifiedAt(same.user.id)).toBeInstanceOf(Date);
   });
   it("never links a matching verified email to an existing password account", async () => {
     const s = await signup(b.app, "matching@example.invalid");
