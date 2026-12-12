@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { PLAN_LABELS } from "../../core/plans.js";
-import { DRAFT_NOTICE } from "../../core/ai/notice.js";
+import { AI_CONSENT } from "../../core/ai/notice.js";
 import { StudioShell } from "../studio/StudioShell.js";
 import { useAiStatus } from "./aiClient.js";
 
@@ -37,7 +37,7 @@ export function AiPage() {
               <dt>Drafts left today (UTC)</dt>
               <dd className="ai-drafts-left">{left} of {status.limit}</dd>
             </dl>
-            <p className="ai-page-notice">{DRAFT_NOTICE}</p>
+            <p className="ai-page-notice">{AI_CONSENT}</p>
             <p>
               <Link to="/" className="btn btn-primary">Draft from Today</Link>
             </p>

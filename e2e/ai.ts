@@ -33,6 +33,7 @@ const output = "e2e/screenshots/ai";
 mkdirSync(output, { recursive: true });
 
 const NOTICE = "Drafted by AI. Check every fact, name, date and price.";
+const CONSENT = "Draft with AI sends your description to OpenAI through BINHI's server. BINHI doesn't keep your description, and the draft is saved as a new project in your account. OpenAI may keep the request for up to 30 days to check for abuse and doesn't use it to train its models. Don't include passwords or other people's personal details. Check every fact, name, date and price in the draft.";
 const SENTENCE = "a quote about patience for Rosa";
 const H = { "x-binhi-request": "editor" };
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -140,7 +141,7 @@ try {
   await home(on.base, page);
   await draftButton(page).waitFor();
   const consent = page.locator("#ai-consent-line");
-  assert.equal((await consent.textContent())?.trim(), NOTICE);
+  assert.equal((await consent.textContent())?.trim(), CONSENT);
   assert.ok(await consent.isVisible(), "the notice line is visible next to the button");
   assert.equal(await draftButton(page).getAttribute("aria-describedby"), "ai-consent-line");
   assert.equal((await draftsLeft(page).textContent())?.trim(), "5 AI drafts left today.");
@@ -188,7 +189,7 @@ try {
   await page.waitForURL(/\/ai$/);
   await page.getByRole("heading", { level: 1, name: "AI drafting" }).waitFor();
   assert.equal((await page.locator(".ai-drafts-left").textContent())?.trim(), "4 of 5");
-  assert.equal((await page.locator(".ai-page-notice").textContent())?.trim(), NOTICE);
+  assert.equal((await page.locator(".ai-page-notice").textContent())?.trim(), CONSENT);
   assert.equal(await page.locator("input").count(), 0, "no key field or any other input on /ai");
   record("/ai shows the plan, 4 of 5 drafts left and the notice, with no key field");
   await page.screenshot({ path: `${output}/ai-page.png`, fullPage: true });
