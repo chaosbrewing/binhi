@@ -35,10 +35,11 @@ Do not use BINHI to: break the law; publish content that is illegal, hateful, de
 
 ## 6. Plans and payment
 
-- BINHI has a free plan and paid plans. The limits and prices of each plan are shown on [PRICING PAGE] before you buy. [PRICES AND CURRENCY]
-- Paid plans are a subscription. It renews every [MONTH / YEAR] until you cancel. Payment is taken by [PAYMENT PROVIDER]. We do not see or store your card number.
+- BINHI has a free plan and paid plans. The limits and prices of each plan are shown on [PRICING PAGE] before you buy. Prices are in US dollars (USD). [FOUNDER DECISION 2026-12-12: Plus US$9 and Pro US$24 a month. COUNSEL: confirm whether to state the prices here or only on the pricing page.]
+- Paid plans are a subscription. It renews every month until you cancel. Paddle (Paddle.com) sells the subscription to you as our reseller and merchant of record, takes the payment and issues the invoice, and Paddle's own buyer terms also apply to the purchase. We do not see or store your card number. [COUNSEL: confirm the reseller wording Paddle requires.]
+- You can buy a paid plan only after BINHI has verified your email address.
 - Before you pay, the checkout screen shows the price, the currency, the tax, how often it renews and how to cancel, and asks you to confirm that it renews until you cancel. Accepting these terms does not start a payment or a subscription.
-- Prices include or exclude tax: [TAX TREATMENT]. We will tell you at least [NOTICE PERIOD] before a price change that affects you, and you can cancel before it takes effect.
+- Prices do not include tax. Paddle adds any sales tax, VAT or GST due where you live at checkout, before you pay. [COUNSEL: confirm, and check it matches the tax setting of the Paddle account.] We will tell you at least [NOTICE PERIOD] before a price change that affects you, and you can cancel before it takes effect.
 - You can cancel at any time from your account page. You keep your plan until the end of the period you paid for. Refunds are covered in the refund policy.
 - If a payment fails we will try again and tell you. After [7 DAYS] your account returns to the free plan.
 - **Limits apply to creating new things.** If your plan ends or its limits are lower than what you already have, we do not delete or hide your existing content. You can still view, edit and export it. You may not be able to create more until you are under the limit or upgrade. [CONFIRM with founder]

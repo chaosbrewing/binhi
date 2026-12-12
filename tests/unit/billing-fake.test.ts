@@ -6,7 +6,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { FAKE_SIGNATURE_HEADER, FAKE_TOLERANCE_MS, FAKE_WEBHOOK_SECRET, FakeProvider } from "../../src/server/billing/fake.js";
 import { BadPayload, BadSignature, type NormalizedEvent } from "../../src/server/billing/provider.js";
-import { PLAN_DISPLAY, PLANS, isDisclosureComplete } from "../../src/core/plans.js";
+import { PLAN_DISPLAY, TAX_ADDED_AT_CHECKOUT, PLANS, isDisclosureComplete } from "../../src/core/plans.js";
 
 const T0 = Date.parse("2026-12-07T10:00:00Z");
 const TYPES: NormalizedEvent["type"][] = ["subscription.updated", "payment.failed", "payment.succeeded", "subscription.canceled"];
@@ -178,12 +178,11 @@ describe("FakeProvider checkout, portal and cancel", () => {
 });
 
 describe("PLAN_DISPLAY (the Before you pay values)", () => {
-  it("has every field null until the founder decides (D-W4, D-W5), for both paid plans", () => {
+  it("holds the founder's decisions (D-W4, D-W5, 2026-12-12): Plus $9 and Pro $24 a month, in US dollars, tax added at checkout", () => {
     expect(Object.keys(PLAN_DISPLAY).sort()).toEqual(["plus", "pro"]);
-    for (const plan of ["plus", "pro"] as const) {
-      expect(PLAN_DISPLAY[plan]).toEqual({ price: null, currency: null, tax: null, period: null });
-      expect(isDisclosureComplete(PLAN_DISPLAY[plan])).toBe(false);
-    }
+    expect(PLAN_DISPLAY.plus).toEqual({ price: "$9", currency: "USD (US dollars)", tax: TAX_ADDED_AT_CHECKOUT, period: "month" });
+    expect(PLAN_DISPLAY.pro).toEqual({ price: "$24", currency: "USD (US dollars)", tax: TAX_ADDED_AT_CHECKOUT, period: "month" });
+    for (const plan of ["plus", "pro"] as const) expect(isDisclosureComplete(PLAN_DISPLAY[plan])).toBe(true);
   });
 
   it("cannot be changed at run time, so nothing in production code can set a price", () => {

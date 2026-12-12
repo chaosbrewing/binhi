@@ -468,7 +468,10 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   /* ------------------------------------------------- creative studio (Phase 1) */
   registerCreativeRoutes(app, { requireUser, sites: siteSvc, assets: assetSvc, library: librarySvc, projects: projectSvc, brandKits: brandKitSvc });
   registerTemplateLibraryRoutes(app, { requireUser, library: templateLibrarySvc, previewCsp });
-  await registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc, billing: billingSvc, terms: termsSvc, config, display: deps.planDisplay ?? PLAN_DISPLAY, webhookLimiter, log: (m) => app.log.info(m) });
+  await registerBillingRoutes(app, { requireUser, entitlements: entitlementSvc, billing: billingSvc, terms: termsSvc, emailVerified: async (userId) => {
+    const [row] = await db.select({ at: users.emailVerifiedAt }).from(users).where(eq(users.id, userId)).limit(1);
+    return Boolean(row?.at);
+  }, config, display: deps.planDisplay ?? PLAN_DISPLAY, webhookLimiter, log: (m) => app.log.info(m) });
   registerAiRoutes(app, { requireUser, config, entitlements: entitlementSvc, terms: termsSvc, projects: projectSvc, usage: deps.aiUsage ? deps.aiUsage(db) : new AiUsageService(db), log: (m) => app.log.info(m), fetchImpl: deps.aiFetchImpl, requestTimeoutMs: deps.aiRequestTimeoutMs });
 
   /* ------------------------------------------------------------- client SPA */

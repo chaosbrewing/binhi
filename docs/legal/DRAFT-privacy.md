@@ -35,7 +35,7 @@ When you press Send on "Draft with AI", your sentence, with the names, descripti
 |---|---|---|
 | Replit | Hosting the app and its database | [REGION: CONFIRM] |
 | OpenAI | AI drafting, only when you press Send | [REGION: CONFIRM] |
-| [PAYMENT PROVIDER] | Taking payments and invoices, if you buy a plan | [REGION] |
+| Paddle (Paddle.com) | Selling the subscription as merchant of record: taking payments, collecting tax and issuing invoices, if you buy a plan | [REGION: CONFIRM] |
 | Google or Apple | Sign-in, only if you use it | [REGION] |
 
 Google, Apple and the payment provider may each decide for themselves what to do with the information you give them, so they may be separate controllers and not our processors. [COUNSEL: classify each; see `DRAFT-subprocessors.md`.] We do not sell your data and do not use advertising trackers. The app does not load analytics or advertising scripts [CONFIRM at launch]. We share data with others only as above, to follow the law, or to protect people and BINHI.

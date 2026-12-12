@@ -14,11 +14,11 @@ These are yours to resolve. Until they are, nobody is charged and AI stays off i
 - The banner on a drafted design keeps the short `DRAFT_NOTICE` ("Drafted by AI. Check every fact, name, date and price.").
 - In production the app refuses to start when `BINHI_AI_ENABLED` is true and `BINHI_LEGAL_PUBLISHED` is not true. **AI must not be turned on in production before the review is done.**
 
-**(b) Decisions and reviews only you can make.**
-- D-W4: tier names, limits and prices. The names and numbers in the app are placeholders. Every price field is empty on purpose.
-- D-W5: payment provider, the country of your customers, and the currency.
-- D-W9: whether email verification must exist before real billing. It does not exist today, and there is no mail code.
-- D-W6: a qualified person reads the legal drafts, including how long billing records are kept and tax. After that you set `LEGAL_APPROVED_VERSION` in `src/server/legal-approved.ts`, by a commit. It is `null` today. With it `null` the app refuses to start when `BINHI_LEGAL_PUBLISHED` is true.
+**(b) Decisions and reviews only you can make. Decided 2026-12-12 except the review itself.**
+- D-W4, decided: keep Free, Plus and Pro with the limits as built. Plus US$9 and Pro US$24 a month. `PLAN_DISPLAY` in `src/core/plans.ts` now holds these, with tax added at checkout. They are shown only while billing is on.
+- D-W5, decided: Paddle as merchant of record; sold worldwide, priced in US dollars. The legal drafts now name Paddle. The tax line assumes prices exclude tax (Paddle adds it at checkout): the Paddle account's tax setting must match.
+- D-W9, decided: no payment without a verified email. Checkout answers 403 `EMAIL_NOT_VERIFIED` and the account page shows no "Change plan" until `binhi_users.email_verified_at` is set. It is set for accounts made with Google or Apple, and when a Google or Apple sign-in with the account's own verified email is linked (migration `0009` also marks existing accounts like that). **A password-only account cannot verify yet: there is no mail code.** Sending a verification email needs an email sender to be chosen and built.
+- D-W6, decided: an online legal-review service reads the legal drafts, including how long billing records are kept, tax, the Paddle reseller wording and the "How to cancel" text (e). After that you set `LEGAL_APPROVED_VERSION` in `src/server/legal-approved.ts`, by a commit. It is `null` today. With it `null` the app refuses to start when `BINHI_LEGAL_PUBLISHED` is true.
 
 **(c) The real billing adapter does not exist.**
 - Only a fake provider exists. The setting `BINHI_BILLING_PROVIDER=fake` is refused in production, so billing cannot be turned on in production until the real adapter is built.
@@ -31,7 +31,7 @@ These are yours to resolve. Until they are, nobody is charged and AI stays off i
 - One AI draft is expected to take somewhere between 4 and 70 seconds. BINHI's own limits are 30 seconds per call to OpenAI and 70 seconds per request.
 - Nobody has measured whether Replit's Autoscale proxy cuts a long request earlier. See section 6 and measure it before AI is on for anyone.
 
-**(e) "How to cancel" copy.** The text on the account page ("Choose Manage billing on this page at any time. Cancelling stops future renewals.") has not been reviewed by anyone.
+**(e) "How to cancel" copy. Goes to the legal review (D-W6), decided 2026-12-12.** The text on the account page ("Choose Manage billing on this page at any time. Cancelling stops future renewals.") has not been reviewed by anyone.
 
 **(f) Purge and the legal drafts.**
 - The purge has never run on real data. The privacy draft says "marked deleted, not erased" and must keep saying it until you have run the purge and a person has checked a real deletion.

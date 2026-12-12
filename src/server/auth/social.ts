@@ -118,6 +118,8 @@ export class SocialAuth {
         if (existing.length && existing[0]!.subject !== claims.subject) throw new OAuthFailure("identity_conflict");
         if (!identity) await sql`insert into binhi_auth_identities(id,user_id,provider,issuer,subject,email,revocation_ciphertext)
           values(${newId("aid")},${tx.user_id},${provider},${claims.issuer},${claims.subject},${claims.email},${revocation})`;
+        // The provider's verified copy of this account's own email proves the signed-in owner holds that inbox (D-W9).
+        if (claims.email) await sql`update binhi_users set email_verified_at=now() where id=${tx.user_id} and email=${claims.email} and email_verified_at is null`;
         return { userId: String(tx.user_id), sessionId: tx.session_id!, intent: tx.intent };
       }
       if (identity) return { userId: String(identity.user_id), sessionId: null, intent: tx.intent };
@@ -126,8 +128,9 @@ export class SocialAuth {
       // Even a verified provider email is NOT permission to take over an existing BINHI account.
       if ((await sql`select id from binhi_users where email=${claims.email}`).length) throw new OAuthFailure("account_exists");
       const id = newId("usr");
-      await sql`insert into binhi_users(id,email,password_hash,password_enabled,display_name)
-        values(${id},${claims.email},'!oauth-only!',false,${claims.name ?? claims.email.split("@")[0]!.slice(0, 80)})`;
+      // claims.email is set only when the provider marked it verified (oidc.ts), so the account starts verified (D-W9).
+      await sql`insert into binhi_users(id,email,password_hash,password_enabled,display_name,email_verified_at)
+        values(${id},${claims.email},'!oauth-only!',false,${claims.name ?? claims.email.split("@")[0]!.slice(0, 80)},now())`;
       await sql`insert into binhi_auth_identities(id,user_id,provider,issuer,subject,email,revocation_ciphertext)
         values(${newId("aid")},${id},${provider},${claims.issuer},${claims.subject},${claims.email},${revocation})`;
       return { userId: id, sessionId: null, intent: tx.intent };
