@@ -31,6 +31,12 @@ export const users = pgTable(
      * while billing records that point at it are kept (KEEP_BILLING_RECORDS); otherwise the purge deletes the row.
      */
     purgedAt: timestamp("purged_at", { withTimezone: true }),
+    /**
+     * When BINHI knew the account's email belongs to its owner (decision D-W9: no payment without it). Set when the
+     * account is created through Google or Apple with the provider's verified email, or when a sign-in with the same
+     * verified email is linked. Null: not verified, which is every password account until mail verification exists.
+     */
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
   },
   (t) => ({ emailIdx: uniqueIndex("binhi_users_email_idx").on(t.email) }),
 );

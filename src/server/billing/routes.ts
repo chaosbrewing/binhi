@@ -22,6 +22,11 @@ interface Deps {
   billing: BillingService;
   /** Terms acceptance (Task 7). Optional so the desktop, which has no terms, keeps compiling; absent means never required. */
   terms?: Pick<TermsService, "required">;
+  /**
+   * Whether the account's email is verified (decision D-W9: no payment without it). Optional so the desktop keeps
+   * compiling; the web app always passes it, and absent means checkout is not gated on it.
+   */
+  emailVerified?: (userId: string) => Promise<boolean>;
   config: Pick<Config, "billingEnabled" | "publicUrl">;
   /** The values shown before paying. Production passes PLAN_DISPLAY; only tests pass anything else. */
   display: PlanDisplayTable;
@@ -31,6 +36,7 @@ interface Deps {
 }
 
 const DISABLED = "Billing is not available.";
+export const EMAIL_NOT_VERIFIED = "Paid plans need a verified email address. Link Google or Apple with this account's email on this page to verify it.";
 const PROVIDER_FAILED = "We could not reach the payment provider. Nothing was charged. Try again later.";
 
 const CheckoutBody = z.object({
@@ -73,7 +79,9 @@ export async function registerBillingRoutes(app: FastifyInstance, deps: Deps): P
     // `subscribed` lets the page offer "Change plan" only to an account without a live subscription. It is false
     // without reading anything while billing is off.
     const on = enabled();
-    return { enabled: on, subscribed: on ? await billing.hasLiveSubscription(user.id) : false };
+    if (!on) return { enabled: false, subscribed: false };
+    const [subscribed, emailVerified] = await Promise.all([billing.hasLiveSubscription(user.id), deps.emailVerified ? deps.emailVerified(user.id) : true]);
+    return { enabled: true, subscribed, emailVerified };
   });
 
   app.post("/api/billing/checkout", async (req) => {
@@ -82,6 +90,11 @@ export async function registerBillingRoutes(app: FastifyInstance, deps: Deps): P
     // With the legal pages published, checkout waits for the current terms. The portal does not: managing or cancelling
     // an existing subscription never depends on accepting new terms.
     if (deps.terms && (await deps.terms.required(user.id))) throw termsRequiredError();
+    // D-W9: nothing is charged to an account whose email BINHI has not verified. The portal is not gated, so an
+    // existing subscription can always be managed or cancelled.
+    if (deps.emailVerified && !(await deps.emailVerified(user.id))) {
+      throw new HttpError(403, "EMAIL_NOT_VERIFIED", EMAIL_NOT_VERIFIED);
+    }
     const body = CheckoutBody.parse(req.body ?? {});
     // The page cannot show the person price, currency, tax and renewal period, so nothing may be started.
     if (!isDisclosureComplete(deps.display[body.plan])) {

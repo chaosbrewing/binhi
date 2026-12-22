@@ -4,6 +4,9 @@ import { PLAN_DISPLAY, PLAN_LABELS, isDisclosureComplete, type PaidPlanId, type 
 
 const PAID: readonly PaidPlanId[] = ["plus", "pro"];
 
+/** Shown instead of "Change plan" while the account's email is not verified (D-W9). Matches the server's refusal. */
+export const EMAIL_NOT_VERIFIED_HELP = "Paid plans need a verified email address. Link Google or Apple with this account's email on this page to verify it.";
+
 /**
  * What to say when the person comes back from the payment page (`?billing=success|cancelled`).
  * It never claims a plan change: only the provider's confirmation, received by the server, changes a plan.
@@ -77,12 +80,14 @@ export function BeforeYouPay({ plan, display, busy, error, onContinue, onBack }:
  * The billing part of the account page, drawn only when the server says billing is on. "Change plan"
  * opens the panel above; "Manage billing" asks the provider's portal address from the server.
  */
-export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string) => window.location.assign(url), notice = null, subscribed = false }: {
+export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string) => window.location.assign(url), notice = null, subscribed = false, emailVerified = true }: {
   display?: PlanDisplayTable;
   navigate?: (url: string) => void;
   notice?: string | null;
   /** True when the account already has an active or past-due subscription: plan changes then go through Manage billing only. */
   subscribed?: boolean;
+  /** False when the account's email is not verified: no plan can be bought (D-W9), and the page says how to verify. */
+  emailVerified?: boolean;
 }) {
   // The server may say "already subscribed" to a checkout the page thought was fine (another tab, a late webhook).
   const [alreadySubscribed, setAlreadySubscribed] = useState(false);
@@ -119,12 +124,13 @@ export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string
       {message && <p className="muted" role="status">{message}</p>}
       {hasSubscription && <p className="muted">You have a subscription. Use Manage billing to change your plan or cancel.</p>}
       <div className="row gap">
-        {!hasSubscription && <button type="button" className="btn" aria-expanded={open} onClick={() => { setOpen((v) => !v); setError(null); }}>Change plan</button>}
+        {!hasSubscription && emailVerified && <button type="button" className="btn" aria-expanded={open} onClick={() => { setOpen((v) => !v); setError(null); }}>Change plan</button>}
         <button type="button" className="btn" disabled={busy} onClick={() => void go(() => api.portal(), (m) => setPortalError(m || null))}>Manage billing</button>
       </div>
+      {!hasSubscription && !emailVerified && <p className="muted">{EMAIL_NOT_VERIFIED_HELP}</p>}
       {portalError && <p className="form-error" role="alert">{portalError}</p>}
       {planMessage && <p className="form-error" role="alert">{planMessage}</p>}
-      {open && !hasSubscription && (
+      {open && !hasSubscription && emailVerified && (
         <>
           <fieldset>
             <legend>Choose a plan</legend>
@@ -163,12 +169,12 @@ export function BillingSection({ display = PLAN_DISPLAY, navigate = (url: string
  * page is exactly what it was before.
  */
 export function BillingGate({ notice = null, display, navigate }: { notice?: string | null; display?: PlanDisplayTable; navigate?: (url: string) => void }) {
-  const [state, setState] = useState<{ enabled: boolean; subscribed: boolean }>({ enabled: false, subscribed: true });
+  const [state, setState] = useState<{ enabled: boolean; subscribed: boolean; emailVerified: boolean }>({ enabled: false, subscribed: true, emailVerified: false });
   useEffect(() => {
     let live = true;
     // "Change plan" needs an explicit `subscribed: false`; a missing answer leaves only Manage billing.
-    api.billingStatus().then((r) => { if (live) setState({ enabled: r?.enabled === true, subscribed: r?.subscribed !== false }); }, () => { if (live) setState({ enabled: false, subscribed: true }); });
+    api.billingStatus().then((r) => { if (live) setState({ enabled: r?.enabled === true, subscribed: r?.subscribed !== false, emailVerified: r?.emailVerified === true }); }, () => { if (live) setState({ enabled: false, subscribed: true, emailVerified: false }); });
     return () => { live = false; };
   }, []);
-  return state.enabled ? <BillingSection notice={notice} display={display} navigate={navigate} subscribed={state.subscribed} /> : null;
+  return state.enabled ? <BillingSection notice={notice} display={display} navigate={navigate} subscribed={state.subscribed} emailVerified={state.emailVerified} /> : null;
 }

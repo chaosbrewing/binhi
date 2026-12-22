@@ -11,9 +11,9 @@ import type { BinhiApp } from "../../src/server/app.js";
 import { createDb } from "../../src/server/db/client.js";
 import { billingEvents, subscriptions, users } from "../../src/server/db/schema.js";
 import { newId } from "../../src/core/ids.js";
-import { PAST_DUE_GRACE_MS, PLAN_DISPLAY, type PaidPlanId, type PlanDisplayTable } from "../../src/core/plans.js";
+import { PAST_DUE_GRACE_MS, PLAN_DISPLAY, TAX_ADDED_AT_CHECKOUT, type PaidPlanId, type PlanDisplayTable } from "../../src/core/plans.js";
 import { SESSION_COOKIE } from "../../src/server/auth/session.js";
-import { WEBHOOK_LIMIT, WEBHOOK_MAX_BYTES } from "../../src/server/billing/routes.js";
+import { EMAIL_NOT_VERIFIED, WEBHOOK_LIMIT, WEBHOOK_MAX_BYTES } from "../../src/server/billing/routes.js";
 import { BillingService } from "../../src/server/billing/service.js";
 import { EntitlementService } from "../../src/server/billing/entitlements.js";
 import { FAKE_WEBHOOK_SECRET as FAKE_SECRET, FakeProvider } from "../../src/server/billing/fake.js";
@@ -384,10 +384,11 @@ class UnsafeProvider extends FakeProvider {
   }
 }
 
-async function sessionFor(app: BinhiApp): Promise<Session> {
+/** A signed-in account. Its email is verified unless `verified: false` (D-W9: only a verified account can pay). */
+async function sessionFor(app: BinhiApp, opts: { verified?: boolean } = {}): Promise<Session> {
   const id = newId("usr");
   const email = `${id}@example.com`;
-  await app.db.insert(users).values({ id, email, passwordHash: "not-a-real-hash", displayName: "Tester" });
+  await app.db.insert(users).values({ id, email, passwordHash: "not-a-real-hash", displayName: "Tester", emailVerifiedAt: opts.verified === false ? null : new Date() });
   const session = await app.services.sessions.create(id, "billing-test");
   return { cookie: `${SESSION_COOKIE}=${session.token}`, user: { id, email, displayName: "Tester" } };
 }
@@ -480,7 +481,7 @@ describe("checkout and portal with billing on", () => {
 
   it("reports enabled in the status", async () => {
     const s = await sessionFor(on);
-    expect((await api(on.app, s).get("/api/billing/status")).json()).toEqual({ enabled: true, subscribed: false });
+    expect((await api(on.app, s).get("/api/billing/status")).json()).toEqual({ enabled: true, subscribed: false, emailVerified: true });
   });
 
   it("returns the provider's payment address, and builds the return addresses from the configured public URL only", async () => {
@@ -593,11 +594,11 @@ describe("checkout and portal with billing on", () => {
 
     it("tells the page whether the account is subscribed, in the status answer", async () => {
       const none = await sessionFor(on);
-      expect((await api(on.app, none).get("/api/billing/status")).json()).toEqual({ enabled: true, subscribed: false });
+      expect((await api(on.app, none).get("/api/billing/status")).json()).toEqual({ enabled: true, subscribed: false, emailVerified: true });
       for (const [status, subscribed] of [["active", true], ["past_due", true], ["canceled", false]] as const) {
         await on.sql`truncate binhi_subscriptions`;
         const s = await withRow(status);
-        expect((await api(on.app, s).get("/api/billing/status")).json(), status).toEqual({ enabled: true, subscribed });
+        expect((await api(on.app, s).get("/api/billing/status")).json(), status).toEqual({ enabled: true, subscribed, emailVerified: true });
       }
     });
 
@@ -622,20 +623,41 @@ describe("checkout and portal with billing on", () => {
     expect(provider.checkouts.map((c) => c.plan)).toEqual(["pro"]);
   });
 
-  it("refuses every plan with 409 DISCLOSURE_INCOMPLETE under the shipped table, whose fields are all null", async () => {
+  it("offers both plans under the shipped table: Plus $9 and Pro $24 a month in US dollars, tax added at checkout", async () => {
+    expect(PLAN_DISPLAY.plus).toEqual({ price: "$9", currency: "USD (US dollars)", tax: TAX_ADDED_AT_CHECKOUT, period: "month" });
+    expect(PLAN_DISPLAY.pro).toEqual({ price: "$24", currency: "USD (US dollars)", tax: TAX_ADDED_AT_CHECKOUT, period: "month" });
+    const before = provider.checkouts.length;
     const shipped = await testApp({ ...billingOn }, { billingProvider: provider, truncate: false });
     try {
-      const s = await sessionFor(shipped);
       for (const plan of ["plus", "pro"]) {
+        const s = await sessionFor(shipped);
         const res = await api(shipped.app, s).post("/api/billing/checkout", { plan, renewalConfirmed: true });
-        expect(res.statusCode).toBe(409);
-        expect(res.json().error.code).toBe("DISCLOSURE_INCOMPLETE");
+        expect(res.statusCode).toBe(200);
       }
-      expect(PLAN_DISPLAY.plus.price).toBeNull();
     } finally {
       await shipped.close();
     }
-    expect(provider.checkouts).toHaveLength(0);
+    expect(provider.checkouts.slice(before).map((c) => c.plan)).toEqual(["plus", "pro"]);
+  });
+
+  it("refuses checkout with 403 EMAIL_NOT_VERIFIED for an account whose email is not verified, without calling the provider; the portal is not gated", async () => {
+    const before = provider.checkouts.length;
+    const s = await sessionFor(on, { verified: false });
+    const res = await api(on.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toEqual({ code: "EMAIL_NOT_VERIFIED", message: EMAIL_NOT_VERIFIED });
+    expect(provider.checkouts).toHaveLength(before);
+    const status = await api(on.app, s).get("/api/billing/status");
+    expect(status.json()).toEqual({ enabled: true, subscribed: false, emailVerified: false });
+    // The portal answers on its own terms (no subscription yet), never with EMAIL_NOT_VERIFIED.
+    const portal = await api(on.app, s).post("/api/billing/portal", {});
+    expect(portal.json().error.code).toBe("NO_SUBSCRIPTION");
+  });
+
+  it("reports a verified account as verified in the status answer", async () => {
+    const s = await sessionFor(on);
+    const status = await api(on.app, s).get("/api/billing/status");
+    expect(status.json()).toMatchObject({ enabled: true, emailVerified: true });
   });
 
   it("says plainly that the provider is not working, without echoing its error, and charges nothing", async () => {
@@ -869,8 +891,8 @@ describe("the webhook", () => {
   it("is the only route with a raw body: every other route parses JSON as before", async () => {
     const s = await sessionFor(hook);
     // The sibling billing route parses JSON, and a broken JSON body is an ordinary Fastify 400 there, never a signature error.
-    const parsed = await api(hook.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: true });
-    expect(parsed.json().error.code).toBe("DISCLOSURE_INCOMPLETE");
+    const parsed = await api(hook.app, s).post("/api/billing/checkout", { plan: "plus", renewalConfirmed: false });
+    expect(parsed.json().error.code).toBe("RENEWAL_NOT_CONFIRMED");
     const broken = await hook.app.inject({ method: "POST", url: "/api/billing/checkout", headers: { "x-binhi-request": "editor", cookie: s.cookie, "content-type": "application/json" }, payload: "{ not json" });
     expect(broken.statusCode).toBe(400);
     expect(broken.json().error.code).not.toBe("BAD_SIGNATURE");

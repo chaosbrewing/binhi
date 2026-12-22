@@ -49,7 +49,9 @@ async function passwordSignup(app: BinhiApp, extra: Record<string, unknown> = {}
 async function oldAccount(app: BinhiApp): Promise<Session> {
   const id = newId("usr");
   const email = `${id}@example.com`;
-  await app.db.insert(users).values({ id, email, passwordHash: "not-a-real-hash", displayName: "Old timer", createdAt: new Date("2025-01-01T00:00:00Z") });
+  await app.db.insert(users).values({ id, email, passwordHash: "not-a-real-hash", displayName: "Old timer", createdAt: new Date("2025-01-01T00:00:00Z"),
+    // Verified, so these tests see only the terms gate; the email gate (D-W9) is tested in billing.test.ts.
+    emailVerifiedAt: new Date("2025-01-01T00:00:00Z") });
   const session = await app.services.sessions.create(id, "legal-test");
   return { cookie: `${SESSION_COOKIE}=${session.token}`, user: { id, email, displayName: "Old timer" } };
 }

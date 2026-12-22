@@ -32,6 +32,7 @@
     "db:compat": "node scripts/check-migration-compat.mjs",
     "test:e2e:remote": "node --import tsx e2e/run.ts --remote",
     "smoke": "node scripts/smoke.mjs",
+    "measure:proxy-timing": "node scripts/measure-proxy-timing.mjs",
     "db:check": "node --import tsx scripts/db-check.ts",
     "purge:deleted": "node --import tsx scripts/purge-deleted.mjs"
   },

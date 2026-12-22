@@ -21,7 +21,7 @@ vi.mock("../../src/client/api.js", () => ({
 }));
 
 import { ApiError } from "../../src/client/api.js";
-import { BeforeYouPay, BillingGate, BillingSection, returnNotice } from "../../src/client/billing/BillingSection.js";
+import { BeforeYouPay, BillingGate, BillingSection, EMAIL_NOT_VERIFIED_HELP, returnNotice } from "../../src/client/billing/BillingSection.js";
 import { PLAN_DISPLAY, type PlanDisplayTable } from "../../src/core/plans.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -98,8 +98,18 @@ describe("Before you pay panel", () => {
     expect(host.textContent).toMatch(/not available|cannot be bought|not available to buy/i);
   });
 
-  it("offers no payment with the shipped table, which is all null", () => {
+  it("shows the shipped prices: Plus $9 a month in US dollars, with tax added at checkout", () => {
     panel(PLAN_DISPLAY);
+    const text = host.textContent ?? "";
+    expect(text).toContain("$9");
+    expect(text).toContain("USD (US dollars)");
+    expect(text).toContain("added at checkout");
+    expect(text).toContain("I understand this renews every month until I cancel");
+    expect(byText("button", "Continue to payment")).toBeDefined();
+  });
+
+  it("offers no payment when a field is missing", () => {
+    panel({ ...PLAN_DISPLAY, plus: { ...PLAN_DISPLAY.plus, price: null } });
     expect(byText("button", "Continue to payment")).toBeUndefined();
     expect(q('input[type="checkbox"]')).toBeNull();
   });
@@ -256,10 +266,29 @@ describe("Billing gate and the subscribed answer", () => {
   });
 
   it("shows Change plan for an unsubscribed account", async () => {
-    billingStatus.mockResolvedValue({ enabled: true, subscribed: false });
+    billingStatus.mockResolvedValue({ enabled: true, subscribed: false, emailVerified: true });
     gate();
     await flush();
     expect(byText("button", "Change plan")).toBeDefined();
+  });
+});
+
+describe("Email verification before paying (D-W9)", () => {
+  const gate = () => render(createElement(BillingGate, { display: FIXTURE, navigate: vi.fn() }));
+  it("offers no Change plan to an unverified account and says how to verify; Manage billing stays", async () => {
+    billingStatus.mockResolvedValue({ enabled: true, subscribed: false, emailVerified: false });
+    gate();
+    await flush();
+    expect(byText("button", "Change plan")).toBeUndefined();
+    expect(byText("button", "Manage billing")).toBeDefined();
+    expect(host.textContent).toContain(EMAIL_NOT_VERIFIED_HELP);
+  });
+
+  it("treats a missing answer as unverified", async () => {
+    billingStatus.mockResolvedValue({ enabled: true, subscribed: false });
+    gate();
+    await flush();
+    expect(byText("button", "Change plan")).toBeUndefined();
   });
 });
 
@@ -287,7 +316,7 @@ describe("Billing gate on the account page", () => {
   const gate = () => render(createElement(BillingGate, { display: FIXTURE, navigate: vi.fn() }));
 
   it("draws the section only when the server says billing is enabled", async () => {
-    billingStatus.mockResolvedValue({ enabled: true, subscribed: false });
+    billingStatus.mockResolvedValue({ enabled: true, subscribed: false, emailVerified: true });
     gate();
     await flush();
     expect(billingStatus).toHaveBeenCalledTimes(1);

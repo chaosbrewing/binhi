@@ -265,7 +265,7 @@ export const api = {
   plan: () => request<PlanSummary>("GET", "/api/account/plan"),
   aiStatus: () => request<AiStatus>("GET", "/api/ai/status"),
   /** Whether billing is on for this deployment (Task 6). Off by default; a failure counts as off. */
-  billingStatus: () => request<{ enabled: boolean; subscribed?: boolean }>("GET", "/api/billing/status"),
+  billingStatus: () => request<{ enabled: boolean; subscribed?: boolean; emailVerified?: boolean }>("GET", "/api/billing/status"),
   checkout: (plan: PaidPlanId, renewalConfirmed: boolean) => request<{ url: string }>("POST", "/api/billing/checkout", { plan, renewalConfirmed }),
   portal: () => request<{ url: string }>("POST", "/api/billing/portal"),
   aiDraft: (sentence: string, signal?: AbortSignal) => request<{ projectId: string; remaining: number }>("POST", "/api/ai/drafts", { sentence }, { signal }),

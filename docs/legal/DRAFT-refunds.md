@@ -10,7 +10,7 @@ Nothing in this policy takes away a right you have under consumer law. If BINHI 
 
 ## Cancelling
 
-- You can cancel your subscription at any time from your account page. It opens [PAYMENT PROVIDER]'s page.
+- You can cancel your subscription at any time from your account page. It opens Paddle's page.
 - When you cancel, your plan stays active until the end of the period you already paid for. It then returns to the free plan and does not renew.
 - Cancelling does not delete your account or your content. Your content stays viewable, editable and exportable. Limits on the free plan apply to creating new things only.
 
@@ -26,7 +26,7 @@ For a change of mind we do not give part refunds for time left in a period you c
 
 ## Failed payments
 
-If a payment fails, [PAYMENT PROVIDER] tries again. We tell you by email [CONFIRM]. If it is still unpaid after [7 DAYS], your account returns to the free plan. You can buy the plan again at any time.
+If a payment fails, Paddle tries again. We tell you by email [CONFIRM]. If it is still unpaid after [7 DAYS], your account returns to the free plan. You can buy the plan again at any time.
 
 ## Price changes and removed features
 

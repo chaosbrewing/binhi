@@ -64,6 +64,13 @@
       "when": 1796580645463,
       "tag": "0008_binhi_terms",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797068828338,
+      "tag": "0009_binhi_email_verified",
+      "breakpoints": true
     }
   ]
 }

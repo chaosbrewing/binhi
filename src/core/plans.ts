@@ -1,9 +1,8 @@
 /**
  * Plan definitions. This is the only place the plan numbers live: the server
  * reads them through the entitlement service and the client shows whatever the
- * server reports. Nothing here is final. Tier names and limits are an
- * undecided sketch (decision D-W4). There are no prices in this file: `PLAN_DISPLAY`
- * has a place for them and every field of it is null until the founder decides.
+ * server reports. Tier names and limits are the
+ * founder's choice (decision D-W4, 2026-12-12). `PLAN_DISPLAY` holds the decided prices, shown only while billing is on.
  *
  * Limits block creating new things. They never delete or hide anything an
  * account already has.
@@ -111,9 +110,8 @@ export function effectiveLimits(i: PlanInput): { plan: PlanId; limits: PlanLimit
 }
 
 /**
- * What a person must be shown before paying for a plan: price, currency, tax and the renewal period. Every
- * field is `null` until the founder decides (D-W4 prices and names, D-W5 provider, country and currency).
- * While any field of a plan is null, checkout for that plan is refused (409 DISCLOSURE_INCOMPLETE) and the
+ * What a person must be shown before paying for a plan: price, currency, tax and the renewal period. A field
+ * may be `null` while undecided (it was, for every field, until 2026-12-12). While any field of a plan is null, checkout for that plan is refused (409 DISCLOSURE_INCOMPLETE) and the
  * account page offers no payment. The table is frozen so nothing in production code can set a price at run
  * time; tests give the server their own table through an app option, never by changing this one.
  */
@@ -126,9 +124,13 @@ export interface PlanDisplay {
 }
 export type PlanDisplayTable = Readonly<Record<PaidPlanId, Readonly<PlanDisplay>>>;
 
+// Founder decisions 2026-12-12: prices Plus 9 and Pro 24 a month (D-W4); worldwide, priced in US dollars, through
+// Paddle as merchant of record (D-W5). Tax is added on top at checkout: Paddle works out and collects the tax due
+// where the buyer lives. These values are shown only while billing is on, which it is not.
+export const TAX_ADDED_AT_CHECKOUT = "Any sales tax, VAT or GST due where you live is added at checkout, before you pay.";
 export const PLAN_DISPLAY: PlanDisplayTable = Object.freeze({
-  plus: Object.freeze({ price: null, currency: null, tax: null, period: null }),
-  pro: Object.freeze({ price: null, currency: null, tax: null, period: null }),
+  plus: Object.freeze({ price: "$9", currency: "USD (US dollars)", tax: TAX_ADDED_AT_CHECKOUT, period: "month" }),
+  pro: Object.freeze({ price: "$24", currency: "USD (US dollars)", tax: TAX_ADDED_AT_CHECKOUT, period: "month" }),
 });
 
 /** True only when all four fields hold text. A plan with any missing field cannot be offered for payment. */
