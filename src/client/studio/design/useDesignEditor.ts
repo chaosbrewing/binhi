@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type ProjectDetail } from "../../api.js";
-import { DesignDocument, makeLayer, type DesignLayer } from "../../../core/creative/index.js";
+import { DesignDocument, duplicateLayer as copyLayer, makeLayer, type DesignLayer } from "../../../core/creative/index.js";
 import type { ProjectKind } from "../../../core/creative/index.js";
 
 export type SaveState = "saved" | "unsaved" | "saving" | "conflict" | "error";
@@ -145,7 +145,7 @@ export function useDesignEditor(projectId: string | undefined) {
     const current = docRef.current;
     const source = current?.layers.find((l) => l.id === id);
     if (!current || !source) return;
-    const copy = makeLayer(source.type, current, { ...source, id: undefined, x: source.x + 24, y: source.y + 24, name: source.name ? `${source.name} copy` : "" });
+    const copy = copyLayer(source);
     if (commit({ ...current, layers: [...current.layers, copy] })) setSelectedId(copy.id);
   }, [commit]);
 

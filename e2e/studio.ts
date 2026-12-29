@@ -414,6 +414,20 @@ try {
   const undone = await ctx.request.get(`${base}/api/projects/${designId}`).then(r => r.json());
   assert.equal(undone.project.document.layers.find((l: { type: string }) => l.type === "rect").x, 0);
   record("design editor adds text, shape and library image, autosaves with revisions, drags and undoes");
+  // Duplicate adds a second, separate layer next to the original.
+  await page.getByRole("button", { name: /^▭/ }).click();
+  await page.getByRole("button", { name: "Duplicate", exact: true }).click();
+  await page.locator(".layer-list .layer-row").nth(3).waitFor();
+  await page.locator('.design-save[data-state="saved"]').waitFor();
+  const duplicated = await ctx.request.get(`${base}/api/projects/${designId}`).then(r => r.json());
+  const rects = duplicated.project.document.layers.filter((l: { type: string }) => l.type === "rect");
+  assert.equal(rects.length, 2, "the copy is saved beside the original");
+  assert.notEqual(rects[0].id, rects[1].id);
+  assert.deepEqual([rects[1].x, rects[1].y], [rects[0].x + 24, rects[0].y + 24]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.locator('.design-save[data-state="saved"]').waitFor();
+  assert.equal(await page.locator(".layer-list .layer-row").count(), 3);
+  record("design editor duplicates a layer and undoes it");
   // Ctrl+S saves now, from inside a text field. Autosave is switched off in the page for this step (its 800 ms timer is replaced by a no-op), so "saved" can only come from the shortcut or the button.
   await page.evaluate(() => {
     const w = window as unknown as { __setTimeout?: typeof setTimeout };

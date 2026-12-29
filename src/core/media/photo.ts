@@ -33,9 +33,12 @@ export function validateDimensions(width: number, height: number, output = false
   }
 }
 
-/** Inspect bounded bytes before allocating any browser image/canvas. Never trusts file extensions. */
-export function inspectRaster(bytes: Uint8Array): RasterInfo {
-  if (!bytes.length || bytes.length > PHOTO_LIMITS.inputBytes) throw new Error("Choose an image no larger than 8 MiB.");
+/**
+ * Inspect bounded bytes before allocating any browser image/canvas. Never trusts file extensions. `maxBytes` is
+ * raised only for files BINHI has just made itself; anything a person supplies keeps the input limit.
+ */
+export function inspectRaster(bytes: Uint8Array, maxBytes: number = PHOTO_LIMITS.inputBytes): RasterInfo {
+  if (!bytes.length || bytes.length > maxBytes) throw new Error("Choose an image no larger than 8 MiB.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const text = (a: number, b: number) => String.fromCharCode(...bytes.subarray(a, b));
   let info: RasterInfo | undefined;
