@@ -1,9 +1,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { projectRevisions, type ProjectRevisionKind } from "../db/schema.js";
 import { newId } from "../../core/ids.js";
-
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** Versions kept per project; the oldest go first. */
 export const MAX_PROJECT_REVISIONS = 50;

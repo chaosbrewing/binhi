@@ -1,5 +1,5 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { projects } from "../db/schema.js";
 import { newId } from "../../core/ids.js";
 import { parseProjectDocument, projectAssetIds, type ProjectKind } from "../../core/creative/index.js";
@@ -63,6 +63,15 @@ export interface ProjectSource {
   version: number | null;
 }
 
+/** A new document and/or name for the revision the caller last saw. */
+export interface ProjectChange {
+  name?: string;
+  document?: unknown;
+  baseRevision: number;
+}
+
+type WriteReason = { kind: "save" } | { kind: "restore"; restoredFrom: number };
+
 /**
  * One list, one ownership rule and one revision model for every creative
  * project kind. Documents are validated per kind on every write; the server
@@ -108,8 +117,8 @@ export class ProjectService {
     await this.db.transaction(async (tx) => {
       await tx.insert(projects).values({ id, ownerId, kind: input.kind, name, document, schemaVersion: document.schemaVersion, revision: 0, ...(input.source ? { sourceTemplateId: input.source.templateId, sourceTemplateVersion: input.source.version } : {}), ...(input.details && input.kind === "design-template" ? { description: input.details.description, category: input.details.category, tags: input.details.tags } : {}), createdAt: now, updatedAt: now });
       await recordRevision(tx, { projectId: id, revision: 0, document, schemaVersion: document.schemaVersion, kind: "create", at: now });
+      await this.library.setUsages(tx, ownerId, id, projectAssetIds(input.kind, document));
     });
-    await this.library.setUsages(ownerId, id, projectAssetIds(input.kind, document));
     await audit(this.db, { actorId: ownerId, action: "project.created", details: { id, kind: input.kind }, ip });
     return this.get(ownerId, id);
   }
@@ -129,7 +138,7 @@ export class ProjectService {
    * revision, otherwise the caller gets a 409 carrying the server copy, the
    * same contract the website editor uses.
    */
-  async update(ownerId: string, projectId: string, input: { name?: string; document?: unknown; baseRevision: number }, ip?: string): Promise<ProjectDetail> {
+  async update(ownerId: string, projectId: string, input: ProjectChange, ip?: string): Promise<ProjectDetail> {
     return this.write(ownerId, projectId, input, { kind: "save" }, ip);
   }
 
@@ -151,49 +160,53 @@ export class ProjectService {
    * history. A version that uses a file no longer in the library is refused before anything is written.
    */
   async restore(ownerId: string, projectId: string, revision: number, baseRevision: number, ip?: string): Promise<ProjectDetail> {
-    const row = await this.getOwned(ownerId, projectId);
     const { document } = await this.revision(ownerId, projectId, revision);
-    await this.library.assertOwned(ownerId, projectAssetIds(row.kind, parseProjectDocument(row.kind, document)));
     return this.write(ownerId, projectId, { document, baseRevision }, { kind: "restore", restoredFrom: revision }, ip);
   }
 
-  private async write(ownerId: string, projectId: string, input: { name?: string; document?: unknown; baseRevision: number }, why: { kind: "save" } | { kind: "restore"; restoredFrom: number }, ip?: string): Promise<ProjectDetail> {
-    return this.db.transaction(async (tx) => {
-      const rows = await tx.select().from(projects).where(and(eq(projects.id, projectId), eq(projects.ownerId, ownerId), isNull(projects.deletedAt))).for("update").limit(1);
-      const row = rows[0];
-      if (!row) throw notFound("Project not found");
-      if (input.baseRevision !== row.revision) throw conflict("Your copy of this project is out of date.", { serverRevision: row.revision, document: row.document });
-      const set: Partial<typeof projects.$inferInsert> = { updatedAt: new Date(), revision: row.revision + 1 };
-      if (input.name !== undefined) {
-        const name = input.name.trim().slice(0, 80);
-        if (!name) throw badRequest("Give your project a name");
-        set.name = name;
-      }
-      if (input.document !== undefined) {
-        const document = parseProjectDocument(row.kind, input.document);
-        set.document = document;
-        set.schemaVersion = document.schemaVersion;
-      }
-      await tx.update(projects).set(set).where(eq(projects.id, projectId));
-      if (set.document !== undefined) {
-        await recordRevision(tx, {
-          projectId, revision: row.revision + 1, document: set.document, schemaVersion: set.schemaVersion!, at: new Date(), ...why,
-          previous: { revision: row.revision, document: row.document, schemaVersion: row.schemaVersion, at: row.updatedAt },
-        });
-      }
-      const after = (await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1))[0]!;
-      return { ...toSummary(after), document: after.document };
-    }).then(async (detail) => {
-      if (input.document !== undefined) await this.library.setUsages(ownerId, projectId, projectAssetIds(detail.kind, detail.document));
-      await audit(this.db, { actorId: ownerId, action: why.kind === "restore" ? "project.restored" : "project.updated", details: { id: projectId, revision: detail.revision, ...(why.kind === "restore" ? { fromRevision: why.restoredFrom } : {}) }, ip });
-      return detail;
-    });
+  private async write(ownerId: string, projectId: string, input: ProjectChange, why: WriteReason, ip?: string): Promise<ProjectDetail> {
+    const detail = await this.db.transaction((tx) => this.writeIn(tx, ownerId, projectId, input, why));
+    await audit(this.db, { actorId: ownerId, action: why.kind === "restore" ? "project.restored" : "project.updated", details: { id: projectId, revision: detail.revision, ...(why.kind === "restore" ? { fromRevision: why.restoredFrom } : {}) }, ip });
+    return detail;
+  }
+
+  /**
+   * The save itself, inside the caller's transaction, so it can commit or roll back together with other saves. The
+   * project row stays locked until that transaction ends. The caller writes the audit entry once it has committed.
+   */
+  async writeIn(tx: Tx, ownerId: string, projectId: string, input: ProjectChange, why: WriteReason = { kind: "save" }): Promise<ProjectDetail> {
+    const rows = await tx.select().from(projects).where(and(eq(projects.id, projectId), eq(projects.ownerId, ownerId), isNull(projects.deletedAt))).for("update").limit(1);
+    const row = rows[0];
+    if (!row) throw notFound("Project not found");
+    if (input.baseRevision !== row.revision) throw conflict("Your copy of this project is out of date.", { serverRevision: row.revision, document: row.document });
+    const now = new Date();
+    const set: Partial<typeof projects.$inferInsert> = { updatedAt: now, revision: row.revision + 1 };
+    if (input.name !== undefined) {
+      const name = input.name.trim().slice(0, 80);
+      if (!name) throw badRequest("Give your project a name");
+      set.name = name;
+    }
+    if (input.document !== undefined) {
+      const document = parseProjectDocument(row.kind, input.document);
+      // A restore brings files back in, so each one must still exist; a save may keep a gap it already had.
+      await this.library.setUsages(tx, ownerId, projectId, projectAssetIds(row.kind, document), why.kind === "restore" ? [] : projectAssetIds(row.kind, row.document));
+      set.document = document;
+      set.schemaVersion = document.schemaVersion;
+      await recordRevision(tx, {
+        projectId, revision: row.revision + 1, document, schemaVersion: document.schemaVersion, at: now, ...why,
+        previous: { revision: row.revision, document: row.document, schemaVersion: row.schemaVersion, at: row.updatedAt },
+      });
+    }
+    const after = (await tx.update(projects).set(set).where(eq(projects.id, projectId)).returning())[0]!;
+    return { ...toSummary(after), document: after.document };
   }
 
   async softDelete(ownerId: string, projectId: string, ip?: string): Promise<void> {
     await this.getOwned(ownerId, projectId);
-    await this.db.update(projects).set({ deletedAt: new Date(), updatedAt: new Date() }).where(eq(projects.id, projectId));
-    await this.library.setUsages(ownerId, projectId, []);
+    await this.db.transaction(async (tx) => {
+      await tx.update(projects).set({ deletedAt: new Date(), updatedAt: new Date() }).where(eq(projects.id, projectId));
+      await this.library.setUsages(tx, ownerId, projectId, []);
+    });
     await audit(this.db, { actorId: ownerId, action: "project.deleted", details: { id: projectId }, ip });
   }
 }

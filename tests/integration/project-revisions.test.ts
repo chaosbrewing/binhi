@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { BinhiApp } from "../../src/server/app.js";
-import { api, signup, testApp, TINY_PNG, type Session } from "../helpers.js";
+import { api, createSite, signup, testApp, TINY_PNG, type Session } from "../helpers.js";
 import { createDesignDocument, makeLayer, type DesignDocument } from "../../src/core/creative/index.js";
 import { MAX_PROJECT_REVISIONS } from "../../src/server/creative/projectRevisions.js";
 
@@ -15,7 +15,7 @@ afterAll(async () => b.close());
 type Rev = { revision: number; kind: string; restoredFrom: number | null; document?: DesignDocument };
 const withText = (text: string): DesignDocument => {
   const doc = createDesignDocument(800, 600);
-  return { ...doc, layers: [{ ...makeLayer("text", doc, { text }), id: "lyr_fixed" }] };
+  return { ...doc, layers: [{ ...makeLayer("text", doc, { text }), id: "lyr_fixed00001" }] };
 };
 const create = async (document: DesignDocument) => (await api(b.app, s).post("/api/projects", { kind: "design", name: "History", document })).json().project as { id: string };
 const save = (id: string, document: DesignDocument, baseRevision: number) => api(b.app, s).patch(`/api/projects/${id}`, { document, baseRevision });
@@ -124,5 +124,40 @@ describe("version history for designs and photos", () => {
     await b.sql`delete from binhi_projects where id = ${id}`;
     const [left] = await b.sql<{ n: number }[]>`select count(*)::int as n from binhi_project_revisions where project_id = ${id}`;
     expect(left!.n).toBe(0);
+  });
+});
+
+describe("saves that commit together", () => {
+  it("lets only one of two saves made from the same version through", async () => {
+    const { id } = await create(withText("start"));
+    const results = await Promise.all([save(id, withText("left"), 0), save(id, withText("right"), 0)]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const winner = results[0]!.statusCode === 200 ? "left" : "right";
+    expect((await api(b.app, s).get(`/api/projects/${id}`)).json().project).toMatchObject({ revision: 1, document: withText(winner) });
+    expect(await docAt(id, 1)).toEqual(withText(winner));
+  });
+
+  it("saves a website and a design together, or neither", async () => {
+    const { id } = await create(withText("old"));
+    const site = await createSite(b.app, s);
+    const { sites, projects } = b.services;
+    const both = (batchId: string, baseRevision: number) =>
+      b.db.transaction(async (tx) => {
+        await sites.applyBatchIn(tx, s.user.id, site.id, { baseRevision: site.revision, batchId, ops: [{ type: "renameSite", name: "Harvest" }] });
+        await projects.writeIn(tx, s.user.id, id, { document: withText("new"), baseRevision });
+      });
+    const state = async () => ({
+      site: (await sites.getOwned(s.user.id, site.id)).revision,
+      design: (await projects.get(s.user.id, id)).revision,
+      siteHistory: (await sites.listRevisions(s.user.id, site.id)).length,
+      designHistory: (await list(id)).length,
+    });
+    const before = await state();
+
+    await expect(both("together-stale", 7)).rejects.toThrow("out of date");
+    expect(await state()).toEqual(before);
+
+    await both("together-ok", 0);
+    expect(await state()).toEqual({ site: before.site + 1, design: 1, siteHistory: before.siteHistory + 1, designHistory: 2 });
   });
 });
