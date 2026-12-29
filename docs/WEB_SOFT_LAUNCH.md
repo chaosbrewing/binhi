@@ -1,8 +1,25 @@
 # BINHI Web: soft-launch checklist
 
-This work is on the local branch `web/parity-ai-subs-001`. Nothing here has been published, merged or turned on. This file is for the founder. It lists what must be decided first, what to do in order, how to turn each feature on one at a time, how to turn it off again, and what has and has not been tested.
+This work is merged into `main` (PRs #19 to #23) but is **not published** and nothing here has been turned on. A read-only check on 2026-12-29 found that the live app at https://binhi.replit.app is an older build: `/api/ai/status`, `/api/billing/status`, `/api/legal/terms` and `/api/diag/wait` all answer 404 there, and `/api/health` lacks the flag report described below. The Replit workspace code is also the old build (last updated 2026-10-26). This file is for the founder. It lists what must be decided first, what to do in order, how to turn each feature on one at a time, how to turn it off again, and what has and has not been tested.
 
 All four flags ship off: `BINHI_AI_ENABLED`, `BINHI_BILLING_ENABLED`, `BINHI_PLANS_ENFORCED`, `BINHI_LEGAL_PUBLISHED`. With all four off, nothing changes for people who use BINHI today. `/api/health` now reports whether each one is on, so you can check from outside.
+
+## Status snapshot, 2026-12-29
+
+Observed on `main` at `eb00001` (merge of PR #23). Local results are from a cloud container with a disposable PostgreSQL 16, not the PostgreSQL 14 named elsewhere in this file, and not from GitHub Actions.
+
+| Item | State | How it was observed |
+|---|---|---|
+| Code on `main` | PRs #19 to #23 merged | GitHub |
+| Published app | Older build; none of the code above is live | Read-only requests to the live site and a read-only listing of the Replit workspace |
+| GitHub Actions on `main` | Both jobs failed to start: "your account is locked due to a billing issue". This is not a test result | GitHub check run annotation on `eb00001` |
+| Typecheck, unit and integration tests | 977 of 977 pass | Local run on `eb00001` |
+| Website journey, studio journey | 15 steps and 23 checks pass | Local run on `eb00001` |
+| Migrations | `0009` (email verified) and `0010` (project versions) are additive. Which migrations production already has is not verified | Local rehearsal on a disposable database with synthetic data |
+| Flags `BINHI_AI_ENABLED`, `BINHI_BILLING_ENABLED`, `BINHI_PLANS_ENFORCED`, `BINHI_LEGAL_PUBLISHED` | All default off in code | `.env.example`, `src/server/config.ts` |
+| Payments, AI, legal pages, timing check | Not turned on anywhere; no real provider has been connected | No evidence of any |
+
+Publishing applies the migrations the production database does not yet have. Take a backup first (section 3).
 
 ## 1. Launch blockers
 
@@ -136,7 +153,7 @@ Check after publishing:
 
 ### 4.3 Billing (`BINHI_BILLING_ENABLED`)
 
-Not possible in production yet (blocker c). When the real adapter exists, also needed: D-W4, D-W5, D-W9, D-W6, the legal pages already on (checkout is refused until terms are accepted), and real prices, currency, tax text and period in `PLAN_DISPLAY` in `src/core/plans.ts`. While any of those fields is empty the "Before you pay" panel offers no payment. Test with the provider's test mode and a test card first. Never use a real card for a test.
+Not possible in production yet (blocker c). When the real adapter exists, also needed: the legal review (D-W6) and the legal pages already on (checkout is refused until terms are accepted), and a way for password-only accounts to verify their email (D-W9; today only Google and Apple accounts can). Prices, currency, tax text and period are already set in `PLAN_DISPLAY` in `src/core/plans.ts` (D-W4, D-W5, decided 2026-12-12). If any of those fields is ever empty the "Before you pay" panel offers no payment. Test with the provider's test mode and a test card first. Never use a real card for a test.
 
 Check after publishing:
 - `/api/health` shows `billing` `true`;

@@ -8,14 +8,19 @@ It is built to run on its own today and to become the website sector of
 ORIGIN tomorrow, integrating through contracts rather than shared tables
 (see [`docs/ORIGIN_INTEGRATION.md`](docs/ORIGIN_INTEGRATION.md)).
 
-> Status: **v0.1 website builder + Phase 1 creative studio (in review).**
+> Status: **v0.1 website builder + Phase 1 creative studio, with web-parity work merged to `main` and switched off.**
 > Standalone accounts, real persistence, canvas editing with structured and
 > freeform layouts, media library, templates, revisions, and verified
-> path-based publishing under `/s/<site>/`. Phase 1 adds a unified studio
+> path-based publishing under `/s/<site>/`. Phase 1 added a unified studio
 > dashboard, a non-destructive photo editor and image compressor, a
 > fixed-size design studio with PNG/JPEG export, editable design templates,
-> brand kits and a private asset library. Custom domains, TALA assistance
-> and ORIGIN identity are deliberately not part of it.
+> brand kits and a private asset library. The web-parity work (AI drafting,
+> plans, billing behind a fake provider, legal drafts, onboarding, version
+> history for designs and photos, server side only) is merged but off by default and **not
+> published**: the live Replit app was an older build when checked on
+> 2026-12-29. No real payment provider exists yet. Custom domains, TALA
+> assistance and ORIGIN identity are deliberately not part of it. See
+> [`docs/WEB_SOFT_LAUNCH.md`](docs/WEB_SOFT_LAUNCH.md) for the launch checklist.
 
 ## What it does
 
