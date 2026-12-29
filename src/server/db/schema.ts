@@ -261,6 +261,29 @@ export const projects = pgTable(
   (t) => ({ ownerIdx: index("binhi_projects_owner_idx").on(t.ownerId) }),
 );
 
+/**
+ * Saved versions of creative projects (designs, photos, personal templates), so an owner can go back.
+ * The newest row always holds the document the project has now; rapid autosaves share one row
+ * (see src/server/creative/projectRevisions.ts). Rows go with the project.
+ */
+export const projectRevisions = pgTable(
+  "binhi_project_revisions",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+    revision: integer("revision").notNull(),
+    document: jsonb("document").notNull(),
+    schemaVersion: integer("schema_version").notNull(),
+    /** Why this version exists: create, baseline (the state before history began), save, restore. */
+    kind: text("kind").notNull().$type<ProjectRevisionKind>(),
+    /** For a restore: the revision whose content came back. */
+    restoredFrom: integer("restored_from"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ projectRevIdx: uniqueIndex("binhi_project_revisions_project_rev_idx").on(t.projectId, t.revision) }),
+);
+export type ProjectRevisionKind = "create" | "baseline" | "save" | "restore";
+
 /** Which projects reference which library assets; recomputed on every project save. */
 export const assetUsages = pgTable(
   "binhi_asset_usages",

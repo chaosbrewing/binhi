@@ -20,6 +20,7 @@ interface Deps {
 }
 
 const Id = z.string().min(1).max(40);
+const RevisionParams = z.object({ projectId: Id, revision: z.coerce.number().int().min(0).max(2_147_483_647) });
 
 /** Creative studio API: private asset library, projects (photo/design/templates) and brand kits. */
 export function registerCreativeRoutes(app: FastifyInstance, deps: Deps): void {
@@ -115,6 +116,25 @@ export function registerCreativeRoutes(app: FastifyInstance, deps: Deps): void {
     const { projectId } = z.object({ projectId: Id }).parse(req.params);
     const body = z.object({ name: z.string().min(1).max(80).optional(), document: z.unknown().optional(), baseRevision: z.number().int().min(0) }).parse(req.body);
     return { project: await deps.projects.update(user.id, projectId, body, req.ip) };
+  });
+
+  app.get("/api/projects/:projectId/revisions", async (req) => {
+    const user = deps.requireUser(req);
+    const { projectId } = z.object({ projectId: Id }).parse(req.params);
+    return { revisions: await deps.projects.revisions(user.id, projectId) };
+  });
+
+  app.get("/api/projects/:projectId/revisions/:revision", async (req) => {
+    const user = deps.requireUser(req);
+    const { projectId, revision } = RevisionParams.parse(req.params);
+    return { revision: await deps.projects.revision(user.id, projectId, revision) };
+  });
+
+  app.post("/api/projects/:projectId/revisions/:revision/restore", async (req) => {
+    const user = deps.requireUser(req);
+    const { projectId, revision } = RevisionParams.parse(req.params);
+    const { baseRevision } = z.object({ baseRevision: z.number().int().min(0) }).parse(req.body);
+    return { project: await deps.projects.restore(user.id, projectId, revision, baseRevision, req.ip) };
   });
 
   app.post("/api/projects/:projectId/duplicate", async (req) => {

@@ -231,14 +231,20 @@ export class LibraryService {
 
   /** Replace the usage rows for a project with the given asset ids (all must belong to the owner). */
   async setUsages(ownerId: string, projectId: string, assetIds: string[]): Promise<void> {
+    const unique = await this.assertOwned(ownerId, assetIds);
+    await this.db.transaction(async (tx) => {
+      await tx.delete(assetUsages).where(eq(assetUsages.projectId, projectId));
+      if (unique.length) await tx.insert(assetUsages).values(unique.map((assetId) => ({ assetId, projectId })));
+    });
+  }
+
+  /** Refuse unless every id is a file in this owner's library. Returns the ids without repeats. */
+  async assertOwned(ownerId: string, assetIds: string[]): Promise<string[]> {
     const unique = Array.from(new Set(assetIds));
     if (unique.length) {
       const owned = await this.db.select({ id: libraryAssets.id }).from(libraryAssets).where(and(inArray(libraryAssets.id, unique), eq(libraryAssets.ownerId, ownerId), isNull(libraryAssets.deletedAt)));
       if (owned.length !== unique.length) throw badRequest("This project refers to a file that is not in your asset library");
     }
-    await this.db.transaction(async (tx) => {
-      await tx.delete(assetUsages).where(eq(assetUsages.projectId, projectId));
-      if (unique.length) await tx.insert(assetUsages).values(unique.map((assetId) => ({ assetId, projectId })));
-    });
+    return unique;
   }
 }

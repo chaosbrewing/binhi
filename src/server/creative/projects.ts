@@ -7,6 +7,7 @@ import { badRequest, conflict, notFound } from "../security/errors.js";
 import { audit } from "../audit.js";
 import type { EntitlementService } from "../billing/entitlements.js";
 import type { LibraryService } from "./library.js";
+import { getRevision, listRevisions, recordRevision, type ProjectRevisionDetail, type ProjectRevisionSummary } from "./projectRevisions.js";
 
 export interface ProjectSummary {
   id: string;
@@ -104,7 +105,10 @@ export class ProjectService {
     if ((count[0]?.n ?? 0) >= limits.maxProjects) throw badRequest(`You can have up to ${limits.maxProjects} projects`);
     const id = newId("prj");
     const now = new Date();
-    await this.db.insert(projects).values({ id, ownerId, kind: input.kind, name, document, schemaVersion: document.schemaVersion, revision: 0, ...(input.source ? { sourceTemplateId: input.source.templateId, sourceTemplateVersion: input.source.version } : {}), ...(input.details && input.kind === "design-template" ? { description: input.details.description, category: input.details.category, tags: input.details.tags } : {}), createdAt: now, updatedAt: now });
+    await this.db.transaction(async (tx) => {
+      await tx.insert(projects).values({ id, ownerId, kind: input.kind, name, document, schemaVersion: document.schemaVersion, revision: 0, ...(input.source ? { sourceTemplateId: input.source.templateId, sourceTemplateVersion: input.source.version } : {}), ...(input.details && input.kind === "design-template" ? { description: input.details.description, category: input.details.category, tags: input.details.tags } : {}), createdAt: now, updatedAt: now });
+      await recordRevision(tx, { projectId: id, revision: 0, document, schemaVersion: document.schemaVersion, kind: "create", at: now });
+    });
     await this.library.setUsages(ownerId, id, projectAssetIds(input.kind, document));
     await audit(this.db, { actorId: ownerId, action: "project.created", details: { id, kind: input.kind }, ip });
     return this.get(ownerId, id);
@@ -126,6 +130,34 @@ export class ProjectService {
    * same contract the website editor uses.
    */
   async update(ownerId: string, projectId: string, input: { name?: string; document?: unknown; baseRevision: number }, ip?: string): Promise<ProjectDetail> {
+    return this.write(ownerId, projectId, input, { kind: "save" }, ip);
+  }
+
+  /** Saved versions, newest first, without their documents. */
+  async revisions(ownerId: string, projectId: string): Promise<ProjectRevisionSummary[]> {
+    await this.getOwned(ownerId, projectId);
+    return listRevisions(this.db, projectId);
+  }
+
+  async revision(ownerId: string, projectId: string, revision: number): Promise<ProjectRevisionDetail> {
+    await this.getOwned(ownerId, projectId);
+    const found = await getRevision(this.db, projectId, revision);
+    if (!found) throw notFound("That version is no longer available");
+    return found;
+  }
+
+  /**
+   * Bring back an earlier version as a new revision. Nothing is rewound: the version being replaced stays in the
+   * history. A version that uses a file no longer in the library is refused before anything is written.
+   */
+  async restore(ownerId: string, projectId: string, revision: number, baseRevision: number, ip?: string): Promise<ProjectDetail> {
+    const row = await this.getOwned(ownerId, projectId);
+    const { document } = await this.revision(ownerId, projectId, revision);
+    await this.library.assertOwned(ownerId, projectAssetIds(row.kind, parseProjectDocument(row.kind, document)));
+    return this.write(ownerId, projectId, { document, baseRevision }, { kind: "restore", restoredFrom: revision }, ip);
+  }
+
+  private async write(ownerId: string, projectId: string, input: { name?: string; document?: unknown; baseRevision: number }, why: { kind: "save" } | { kind: "restore"; restoredFrom: number }, ip?: string): Promise<ProjectDetail> {
     return this.db.transaction(async (tx) => {
       const rows = await tx.select().from(projects).where(and(eq(projects.id, projectId), eq(projects.ownerId, ownerId), isNull(projects.deletedAt))).for("update").limit(1);
       const row = rows[0];
@@ -143,11 +175,17 @@ export class ProjectService {
         set.schemaVersion = document.schemaVersion;
       }
       await tx.update(projects).set(set).where(eq(projects.id, projectId));
+      if (set.document !== undefined) {
+        await recordRevision(tx, {
+          projectId, revision: row.revision + 1, document: set.document, schemaVersion: set.schemaVersion!, at: new Date(), ...why,
+          previous: { revision: row.revision, document: row.document, schemaVersion: row.schemaVersion, at: row.updatedAt },
+        });
+      }
       const after = (await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1))[0]!;
       return { ...toSummary(after), document: after.document };
     }).then(async (detail) => {
       if (input.document !== undefined) await this.library.setUsages(ownerId, projectId, projectAssetIds(detail.kind, detail.document));
-      await audit(this.db, { actorId: ownerId, action: "project.updated", details: { id: projectId, revision: detail.revision }, ip });
+      await audit(this.db, { actorId: ownerId, action: why.kind === "restore" ? "project.restored" : "project.updated", details: { id: projectId, revision: detail.revision, ...(why.kind === "restore" ? { fromRevision: why.restoredFrom } : {}) }, ip });
       return detail;
     });
   }
