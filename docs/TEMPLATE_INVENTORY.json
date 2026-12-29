@@ -1,7 +1,7 @@
 {
   "generatedBy": "e2e/templates.ts",
   "note": "Written only by a passing run of the template library journey. A stage appears here only after the browser journey proved it for that template and content fingerprint. 'approved' appears only where the founder's recorded approval (docs/TEMPLATE_APPROVALS.json) matches the content fingerprint proven here; tooling never decides it.",
-  "generatedAgainstCommit": "329d5e1e2f1fdc547d544f524a9fff3621addfba",
+  "generatedAgainstCommit": "54656b6fa125f6932c2277d3b13b71c8d6ff72fa",
   "counts": {
     "planned": 0,
     "implemented": 0,
