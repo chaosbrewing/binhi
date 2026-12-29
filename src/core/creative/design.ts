@@ -127,6 +127,11 @@ export function makeLayer(type: DesignLayer["type"], doc: { width: number; heigh
   }
 }
 
+/** A copy of a layer under its own id, offset so it does not sit exactly on top of the original. */
+export function duplicateLayer(source: DesignLayer): DesignLayer {
+  return DesignLayer.parse({ ...source, id: newId("lyr"), x: source.x + 24, y: source.y + 24, name: source.name ? `${source.name.slice(0, 55)} copy` : "" });
+}
+
 /** Every asset library id the document references (for usage tracking). */
 export function designAssetIds(doc: DesignDocument): string[] {
   return Array.from(new Set(doc.layers.flatMap((l) => (l.type === "image" ? [l.assetId] : []))));

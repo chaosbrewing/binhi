@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { assetUsages, libraryAssets, projects } from "../db/schema.js";
 import { newId } from "../../core/ids.js";
 import { inspectRaster, PHOTO_LIMITS } from "../../core/media/photo.js";
@@ -229,16 +229,20 @@ export class LibraryService {
     return asset;
   }
 
-  /** Replace the usage rows for a project with the given asset ids (all must belong to the owner). */
-  async setUsages(ownerId: string, projectId: string, assetIds: string[]): Promise<void> {
+  /**
+   * Point a project's usage rows at the files its document uses, inside the transaction that writes the document, so
+   * a refusal undoes the write too. Every file must be in the owner's library, except those in `alreadyUsed`: a file
+   * deleted while in use leaves a gap in the design, and that must not stop the person saving the rest of it.
+   */
+  async setUsages(tx: Tx, ownerId: string, projectId: string, assetIds: string[], alreadyUsed: string[] = []): Promise<void> {
     const unique = Array.from(new Set(assetIds));
-    if (unique.length) {
-      const owned = await this.db.select({ id: libraryAssets.id }).from(libraryAssets).where(and(inArray(libraryAssets.id, unique), eq(libraryAssets.ownerId, ownerId), isNull(libraryAssets.deletedAt)));
-      if (owned.length !== unique.length) throw badRequest("This project refers to a file that is not in your asset library");
-    }
-    await this.db.transaction(async (tx) => {
-      await tx.delete(assetUsages).where(eq(assetUsages.projectId, projectId));
-      if (unique.length) await tx.insert(assetUsages).values(unique.map((assetId) => ({ assetId, projectId })));
-    });
+    // Locked in id order until commit, so a file cannot be deleted between this check and the save.
+    const owned = unique.length
+      ? await tx.select({ id: libraryAssets.id }).from(libraryAssets).where(and(inArray(libraryAssets.id, unique), eq(libraryAssets.ownerId, ownerId), isNull(libraryAssets.deletedAt))).orderBy(libraryAssets.id).for("share")
+      : [];
+    const available = new Set(owned.map((a) => a.id));
+    if (unique.some((id) => !available.has(id) && !alreadyUsed.includes(id))) throw badRequest("This project refers to a file that is not in your asset library");
+    await tx.delete(assetUsages).where(eq(assetUsages.projectId, projectId));
+    if (owned.length) await tx.insert(assetUsages).values(owned.map((a) => ({ assetId: a.id, projectId })));
   }
 }

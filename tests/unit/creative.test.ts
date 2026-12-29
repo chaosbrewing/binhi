@@ -8,6 +8,7 @@ import {
   DESIGN_PRESETS,
   DesignDocument,
   designAssetIds,
+  duplicateLayer,
   makeLayer,
   parseProjectDocument,
   PhotoProjectDocument,
@@ -36,6 +37,18 @@ describe("design documents", () => {
     const full = { ...doc, layers: [text, rect, image] };
     expect(DesignDocument.parse(full).layers).toHaveLength(3);
     expect(designAssetIds(full)).toEqual(["lib_abcdef1234"]);
+  });
+
+  it("duplicates a layer as a separate, valid layer beside the original", () => {
+    const doc = createDesignDocument(800, 600);
+    const source = makeLayer("text", doc, { text: "Sale", name: "Headline" });
+    const copy = duplicateLayer(source);
+    expect(copy).toEqual({ ...source, id: copy.id, x: source.x + 24, y: source.y + 24, name: "Headline copy" });
+    expect(copy.id).not.toBe(source.id);
+    expect(DesignDocument.safeParse({ ...doc, layers: [source, copy] }).success).toBe(true);
+    expect(duplicateLayer(makeLayer("rect", doc)).name).toBe("");
+    // The longest allowed name must still leave room for " copy".
+    expect(duplicateLayer({ ...source, name: "n".repeat(60) }).name).toBe(`${"n".repeat(55)} copy`);
   });
 
   it("rejects oversize, duplicate-id, unknown-type and unsafe-colour documents", () => {

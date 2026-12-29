@@ -1,5 +1,5 @@
 import { fontStack, type DesignDocument, type DesignLayer, type TextLayer } from "../../../core/creative/index.js";
-import { inspectRaster, PHOTO_LIMITS, type RasterMime } from "../../../core/media/photo.js";
+import { inspectRaster, type RasterMime } from "../../../core/media/photo.js";
 
 export type ImageSource = (assetId: string) => Promise<ImageBitmap>;
 
@@ -116,10 +116,9 @@ export async function renderDesign(doc: DesignDocument, mimeType: RasterMime, qu
     for (const layer of doc.layers) await drawLayer(ctx, layer, images);
     const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((v) => (v ? resolve(v) : reject(new Error("The browser could not encode this design."))), mimeType, quality));
     if (blob.type !== mimeType) throw new Error(`Your browser cannot export ${mimeType}.`);
-    if (blob.size <= PHOTO_LIMITS.inputBytes) {
-      const info = inspectRaster(new Uint8Array(await blob.arrayBuffer()));
-      if (info.mimeType !== mimeType || info.width !== doc.width || info.height !== doc.height) throw new Error("Export verification failed: type or dimensions did not match.");
-    }
+    // An export may be larger than the upload limit, and is checked the same way at any size.
+    const info = inspectRaster(new Uint8Array(await blob.arrayBuffer()), Infinity);
+    if (info.mimeType !== mimeType || info.width !== doc.width || info.height !== doc.height) throw new Error("Export verification failed: type or dimensions did not match.");
     return blob;
   } finally {
     canvas.width = 1;

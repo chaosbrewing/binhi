@@ -1,5 +1,5 @@
 import { and, desc, eq, isNull, lt, notInArray, sql } from "drizzle-orm";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { opBatches, publications, siteRevisions, sites } from "../db/schema.js";
 import { applyOperations, OperationError, createSiteDocument, getTemplate, SiteDocument, type Operation, type OperationBatch } from "../../core/index.js";
 import { newId } from "../../core/ids.js";
@@ -30,6 +30,13 @@ export interface RevisionSummary {
   label: string | null;
   summary: string[];
   createdAt: string;
+}
+
+export interface BatchResult {
+  revision: number;
+  document: SiteDocument;
+  createdIds: string[];
+  replayed: boolean;
 }
 
 const AUTOSAVE_RETENTION = 200;
@@ -120,40 +127,43 @@ export class SiteService {
    * - a replayed batchId is acknowledged with its original result;
    * - the whole batch applies or nothing does.
    */
-  async applyBatch(ownerId: string, siteId: string, batch: OperationBatch, ip?: string): Promise<{ revision: number; document: SiteDocument; createdIds: string[]; replayed: boolean }> {
-    return this.db.transaction(async (tx) => {
-      const rows = await tx.select().from(sites).where(and(eq(sites.id, siteId), eq(sites.ownerId, ownerId), isNull(sites.deletedAt))).for("update").limit(1);
-      const site = rows[0];
-      if (!site) throw notFound("Site not found");
+  async applyBatch(ownerId: string, siteId: string, batch: OperationBatch, ip?: string): Promise<BatchResult> {
+    return this.db.transaction((tx) => this.applyBatchIn(tx, ownerId, siteId, batch));
+  }
 
-      const seen = await tx.select().from(opBatches).where(and(eq(opBatches.siteId, siteId), eq(opBatches.batchId, batch.batchId))).limit(1);
-      if (seen[0]) {
-        return { revision: site.revision, document: site.document as SiteDocument, createdIds: [], replayed: true };
-      }
-      if (batch.baseRevision !== site.revision) {
-        throw conflict("Your copy of this website is out of date.", { serverRevision: site.revision, document: site.document });
-      }
-      let result;
-      try {
-        result = applyOperations(site.document as SiteDocument, batch.ops as Operation[]);
-      } catch (e) {
-        if (e instanceof OperationError) throw new HttpError(422, e.code, e.message);
-        throw e;
-      }
-      const revision = site.revision + 1;
-      const now = new Date();
-      const summary = summarize(batch.ops as Operation[]);
-      const kind = batch.ops.length === 1 && batch.ops[0]!.type === "replaceDocument" ? batch.ops[0]!.reason : "autosave";
-      await tx.update(sites).set({ document: result.document, revision, updatedAt: now, name: result.document.name }).where(eq(sites.id, siteId));
-      await tx.insert(siteRevisions).values({ id: newId("rev"), siteId, revision, document: result.document, kind, summary, createdBy: ownerId, createdAt: now });
-      await tx.insert(opBatches).values({ siteId, batchId: batch.batchId, resultRevision: revision });
-      // Retention: keep the last N autosaves plus anything a publication points at.
-      const published = tx.select({ id: publications.revisionId }).from(publications).where(eq(publications.siteId, siteId));
-      await tx
-        .delete(siteRevisions)
-        .where(and(eq(siteRevisions.siteId, siteId), eq(siteRevisions.kind, "autosave"), lt(siteRevisions.revision, revision - AUTOSAVE_RETENTION), notInArray(siteRevisions.id, published)));
-      return { revision, document: result.document, createdIds: result.createdIds, replayed: false };
-    });
+  /** applyBatch inside the caller's transaction, so it can commit or roll back together with other saves. */
+  async applyBatchIn(tx: Tx, ownerId: string, siteId: string, batch: OperationBatch): Promise<BatchResult> {
+    const rows = await tx.select().from(sites).where(and(eq(sites.id, siteId), eq(sites.ownerId, ownerId), isNull(sites.deletedAt))).for("update").limit(1);
+    const site = rows[0];
+    if (!site) throw notFound("Site not found");
+
+    const seen = await tx.select().from(opBatches).where(and(eq(opBatches.siteId, siteId), eq(opBatches.batchId, batch.batchId))).limit(1);
+    if (seen[0]) {
+      return { revision: site.revision, document: site.document as SiteDocument, createdIds: [], replayed: true };
+    }
+    if (batch.baseRevision !== site.revision) {
+      throw conflict("Your copy of this website is out of date.", { serverRevision: site.revision, document: site.document });
+    }
+    let result;
+    try {
+      result = applyOperations(site.document as SiteDocument, batch.ops as Operation[]);
+    } catch (e) {
+      if (e instanceof OperationError) throw new HttpError(422, e.code, e.message);
+      throw e;
+    }
+    const revision = site.revision + 1;
+    const now = new Date();
+    const summary = summarize(batch.ops as Operation[]);
+    const kind = batch.ops.length === 1 && batch.ops[0]!.type === "replaceDocument" ? batch.ops[0]!.reason : "autosave";
+    await tx.update(sites).set({ document: result.document, revision, updatedAt: now, name: result.document.name }).where(eq(sites.id, siteId));
+    await tx.insert(siteRevisions).values({ id: newId("rev"), siteId, revision, document: result.document, kind, summary, createdBy: ownerId, createdAt: now });
+    await tx.insert(opBatches).values({ siteId, batchId: batch.batchId, resultRevision: revision });
+    // Retention: keep the last N autosaves plus anything a publication points at.
+    const published = tx.select({ id: publications.revisionId }).from(publications).where(eq(publications.siteId, siteId));
+    await tx
+      .delete(siteRevisions)
+      .where(and(eq(siteRevisions.siteId, siteId), eq(siteRevisions.kind, "autosave"), lt(siteRevisions.revision, revision - AUTOSAVE_RETENTION), notInArray(siteRevisions.id, published)));
+    return { revision, document: result.document, createdIds: result.createdIds, replayed: false };
   }
 
   async listRevisions(ownerId: string, siteId: string, limit = 100): Promise<RevisionSummary[]> {

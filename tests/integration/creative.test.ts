@@ -145,6 +145,13 @@ describe("creative projects", () => {
     const withForeign = { ...doc, layers: [makeLayer("image", doc, { assetId: theirs.id })] };
     const res = await api(b.app, s).post("/api/projects", { kind: "design", name: "Borrowed", document: withForeign });
     expect(res.statusCode).toBe(400);
+    const projects = async () => (await api(b.app, s).get("/api/projects")).json().projects as { name: string }[];
+    expect((await projects()).filter((p) => p.name === "Borrowed"), "a refused project is not stored").toEqual([]);
+
+    const mine = (await api(b.app, s).post("/api/projects", { kind: "design", name: "Kept as it was", document: doc })).json().project;
+    const refused = await api(b.app, s).patch(`/api/projects/${mine.id}`, { name: "Changed", document: withForeign, baseRevision: 0 });
+    expect(refused.statusCode).toBe(400);
+    expect((await api(b.app, s).get(`/api/projects/${mine.id}`)).json().project, "a refused save changes nothing").toEqual(mine);
   });
 
   it("tracks asset usage, protects used files from deletion and clears usage when the project goes", async () => {
@@ -164,6 +171,21 @@ describe("creative projects", () => {
     const forced = (await uploadLibrary(s, TINY_PNG)).json().asset;
     await api(b.app, s).post("/api/projects", { kind: "design", name: "Still uses", document: { ...doc, layers: [makeLayer("image", doc, { assetId: forced.id })] } });
     expect((await api(b.app, s).del(`/api/library/${forced.id}?force=true`)).statusCode).toBe(200);
+  });
+
+  it("keeps a design savable after one of its images was deleted anyway", async () => {
+    const gone = (await uploadLibrary(s, TINY_PNG)).json().asset;
+    const kept = (await uploadLibrary(s, TINY_PNG)).json().asset;
+    const doc = createDesignDocument(800, 600);
+    const lost = makeLayer("image", doc, { assetId: gone.id });
+    const { id } = (await api(b.app, s).post("/api/projects", { kind: "design", name: "Lost image", document: { ...doc, layers: [lost] } })).json().project;
+    expect((await api(b.app, s).del(`/api/library/${gone.id}?force=true`)).statusCode).toBe(200);
+    const next = { ...doc, layers: [lost, makeLayer("image", doc, { assetId: kept.id })] };
+    expect((await api(b.app, s).patch(`/api/projects/${id}`, { document: next, baseRevision: 0 })).statusCode).toBe(200);
+    expect((await api(b.app, s).get(`/api/library/${kept.id}`)).json().asset.usedBy).toMatchObject([{ id }]);
+    // Once the layer is gone, the deleted file cannot be brought back in.
+    expect((await api(b.app, s).patch(`/api/projects/${id}`, { document: doc, baseRevision: 1 })).statusCode).toBe(200);
+    expect((await api(b.app, s).patch(`/api/projects/${id}`, { document: next, baseRevision: 2 })).statusCode).toBe(400);
   });
 
   it("saves a photo project against a private original and reopens it", async () => {
