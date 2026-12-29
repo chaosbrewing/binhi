@@ -19,7 +19,7 @@ Observed on `main` at `eb00001` (merge of PR #23). Local results are from a clou
 | Flags `BINHI_AI_ENABLED`, `BINHI_BILLING_ENABLED`, `BINHI_PLANS_ENFORCED`, `BINHI_LEGAL_PUBLISHED` | All default off in code | `.env.example`, `src/server/config.ts` |
 | Payments, AI, legal pages, timing check | Not turned on anywhere; no real provider has been connected | No evidence of any |
 
-Publishing applies the migrations the production database does not yet have. Take a backup first (section 3).
+Publishing applies the migrations the production database does not yet have. Back up the production database before Publish; section 3 does not list this step yet.
 
 ## 1. Launch blockers
 
