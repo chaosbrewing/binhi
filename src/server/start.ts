@@ -11,7 +11,7 @@ loadDotenv({ path: path.resolve(here, "..", "..", ".env") });
 async function main() {
   const config = loadConfig();
   if (config.env === "production") {
-    console.info("Skipping startup migrations in production; Replit Publish manages the production schema.");
+    console.info("Skipping startup migrations in production; the production schema changes only through a separate, deliberate step (Replit Publish on Replit, the migration command elsewhere).");
   } else {
     await runMigrations(config.databaseUrl);
   }

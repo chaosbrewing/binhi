@@ -102,6 +102,24 @@ const timingToken = z
     return t;
   });
 
+/**
+ * How many reverse proxies in front of the server are trusted to report the client's address. Unset keeps the earlier
+ * behaviour (every X-Forwarded-For entry is trusted), which is only safe behind a proxy that overwrites the header.
+ * 0 ignores the header; 1 trusts exactly the proxy that connects to the server.
+ */
+const trustedProxyHops = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    const t = (v ?? "").trim();
+    if (t === "") return null;
+    if (!/^\d{1,2}$/.test(t) || Number(t) > 10) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "must be a whole number from 0 to 10 (leave it unset to keep trusting every forwarded address)" });
+      return z.NEVER;
+    }
+    return Number(t);
+  });
+
 function isEmailAddress(t: string): boolean {
   return t.length <= 254 && /^[^\s@<>()[\]"',;:]+@[^\s@<>()[\]"',;:]+\.[^\s@<>()[\]"',;:]+$/.test(t);
 }
@@ -207,6 +225,7 @@ const Env = z.object({
   BINHI_COMPLAINTS_ADDRESS: contactAddress,
   /** Switches on GET /api/diag/wait for measuring the host's request time limit (blocker d). Unset: off. */
   BINHI_TIMING_CHECK_TOKEN: timingToken,
+  BINHI_TRUSTED_PROXY_HOPS: trustedProxyHops,
 }).superRefine((e, ctx) => {
   // The same production test as the AI settings: resolveHostDefaults has already turned REPLIT_DEPLOYMENT into NODE_ENV=production.
   if (e.BINHI_BILLING_PROVIDER === "fake" && e.NODE_ENV === "production") {
@@ -287,6 +306,8 @@ export type Config = {
   complaintsAddress?: string | null;
   /** The secret for the proxy timing check, or null (off). Never logged, never sent to the page. */
   timingCheckToken?: string | null;
+  /** Trusted reverse-proxy hops, or null to trust every forwarded address (the earlier behaviour). Absent means null. */
+  trustedProxyHops?: number | null;
 };
 
 /**
@@ -368,5 +389,6 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): Config {
     reportAddress: e.BINHI_REPORT_ADDRESS,
     complaintsAddress: e.BINHI_COMPLAINTS_ADDRESS,
     timingCheckToken: e.BINHI_TIMING_CHECK_TOKEN,
+    trustedProxyHops: e.BINHI_TRUSTED_PROXY_HOPS,
   };
 }

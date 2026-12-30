@@ -114,3 +114,30 @@ jobs:
           name: binhi-template-journey
           path: e2e/screenshots/templates
           if-no-files-found: ignore
+
+  container:
+    name: Container image and deployment rehearsal (made-up data)
+    # Builds the image, starts proxy, app and database, migrates, runs the smoke and security checks,
+    # backs up, restores and compares. Plain shell: the same script runs on any machine with Docker.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install age (backup encryption)
+        run: sudo apt-get update && sudo apt-get install -y age
+      - name: Rehearse the deployment
+        run: deploy/rehearse.sh
+      - name: Upload the rehearsal log and bill of materials
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: binhi-container-rehearsal
+          path: |
+            deploy/out/rehearsal.log
+            deploy/out/sbom.cdx.json
+            deploy/out/*.manifest.txt
+          if-no-files-found: ignore
+

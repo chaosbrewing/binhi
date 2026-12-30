@@ -1,0 +1,109 @@
+# BINHI on one host: reverse proxy (TLS) -> app -> PostgreSQL. Only the proxy is reachable from outside.
+#
+#   cp deploy/db.env.example deploy/db.env            # then fill both in; never commit them
+#   cp deploy/binhi.env.example deploy/binhi.env
+#   export BINHI_SITE_ADDRESS=<public host name>      # or put it in a file named .env beside this one
+#   docker compose build
+#   docker compose up -d db
+#   docker compose run --rm migrate                   # the only way the production schema changes
+#   docker compose up -d
+#
+# Secrets come from the env file at run time. None are in the image or in this file.
+name: binhi
+
+x-app-env: &app-env
+  env_file:
+    - ${BINHI_ENV_FILE:-./deploy/binhi.env}
+
+services:
+  db:
+    image: postgres:16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27caa
+    # The database sees only its own three settings, never BINHI's secrets.
+    env_file:
+      - ${BINHI_DB_ENV_FILE:-./deploy/db.env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    stop_grace_period: 60s
+    mem_limit: 1g
+    security_opt:
+      - no-new-privileges:true
+
+  # Run on purpose, never by "up": docker compose run --rm migrate
+  migrate:
+    image: ${BINHI_IMAGE:-binhi:local}
+    build: .
+    <<: *app-env
+    profiles: ["tools"]
+    command: ["node", "dist/server/db/migrate.js", "--confirm-production"]
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+
+  app:
+    image: ${BINHI_IMAGE:-binhi:local}
+    build: .
+    <<: *app-env
+    environment:
+      # Exactly one proxy (the one below) is trusted to report the visitor's address.
+      BINHI_TRUSTED_PROXY_HOPS: "1"
+      # The server checks its own published pages through loopback, not through the public address.
+      BINHI_VERIFY_BASE_URL: http://127.0.0.1:4100
+    depends_on:
+      db:
+        condition: service_healthy
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: 768m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  proxy:
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    environment:
+      BINHI_SITE_ADDRESS: ${BINHI_SITE_ADDRESS:?set BINHI_SITE_ADDRESS to the public host name}
+    ports:
+      - "${BINHI_HTTP_PORT:-80}:80"
+      - "${BINHI_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    cap_drop: ["ALL"]
+    cap_add: ["NET_BIND_SERVICE"]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

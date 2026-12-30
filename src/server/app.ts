@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import { existsSync } from "node:fs";
@@ -106,7 +106,11 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   const brandKitSvc = new BrandKitService(db, librarySvc);
   const termsSvc = new TermsService(db, config);
 
-  const app = Fastify({ logger: deps.logStream ? { stream: deps.logStream, level: "info" } : config.env !== "test", bodyLimit: 6 * 1024 * 1024, trustProxy: true, disableRequestLogging: true });
+  // Unset keeps trusting every forwarded address (the earlier behaviour); a number trusts exactly that many proxies.
+  const hops = config.trustedProxyHops ?? null;
+  const trustProxy: FastifyServerOptions["trustProxy"] = hops === null ? true : (_address: string, hop: number) => hop < hops;
+  const serverOptions: FastifyServerOptions = { logger: deps.logStream ? { stream: deps.logStream, level: "info" } : config.env !== "test", bodyLimit: 6 * 1024 * 1024, trustProxy, disableRequestLogging: true };
+  const app = Fastify(serverOptions);
   const templateLibrarySvc = new TemplateLibraryService({ db, projects: projectSvc, sites: siteSvc, brandKits: brandKitSvc, ...deps.templates, log: (m) => app.log.warn(m) });
   await app.register(cookie);
 
@@ -187,6 +191,9 @@ export async function buildApp(deps: AppDeps): Promise<BinhiApp> {
   registerSocialRoutes(app, social, sessionsSvc, config, requireUser, setSessionCookie);
 
   /* ---------------------------------------------------------------- health */
+  // Liveness: the process is up and answering. It touches nothing else, so a database outage does not look like a dead server.
+  app.get("/api/live", async () => ({ ok: true, service: "binhi" }));
+  // Readiness: the server can also reach its database.
   app.get("/api/health", async () => {
     await sql`select 1`;
     // The four feature flags, as booleans only, so a deployment can be checked from outside (scripts/smoke.mjs --expect-dark).
