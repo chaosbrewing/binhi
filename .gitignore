@@ -10,3 +10,7 @@ test-results/
 coverage/
 *.log
 .DS_Store
+
+# Deployment secrets and rehearsal output (see deploy/)
+deploy/*.env
+deploy/out/

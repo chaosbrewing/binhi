@@ -388,3 +388,45 @@ describe("legal, terms and purge settings (Task 7)", () => {
     }
   });
 });
+
+describe("configuration without any host-provided variable (independent hosting)", () => {
+  const explicit = {
+    NODE_ENV: "production",
+    BINHI_DATABASE_URL: "postgres://binhi:pw@db:5432/binhi",
+    BINHI_SESSION_SECRET: "an-explicit-secret-of-enough-length",
+    BINHI_PUBLIC_URL: "https://binhi.example.com/",
+    BINHI_PORT: "4100",
+  };
+
+  it("loads from BINHI_* values alone, with no Replit, DATABASE_URL, SESSION_SECRET or PORT variable", () => {
+    const config = loadConfig(explicit);
+    expect(config.env).toBe("production");
+    expect(config.publicUrl).toBe("https://binhi.example.com");
+    expect(config.port).toBe(4100);
+    expect(config.serveBuiltClient).toBe(true);
+    expect(config.aiEnabled).toBe(false);
+    expect(config.billingEnabled).toBe(false);
+    expect(config.plansEnforced).toBe(false);
+    expect(config.legalPublished).toBe(false);
+  });
+
+  it("refuses to start in production without a public address rather than guessing one", () => {
+    const { BINHI_PUBLIC_URL: _omit, ...rest } = explicit;
+    expect(() => loadConfig(rest)).toThrow(/BINHI_PUBLIC_URL/);
+  });
+
+  it("keeps today's proxy trust when BINHI_TRUSTED_PROXY_HOPS is unset", () => {
+    expect(loadConfig(explicit).trustedProxyHops).toBeNull();
+    expect(loadConfig({ ...explicit, BINHI_TRUSTED_PROXY_HOPS: "" }).trustedProxyHops).toBeNull();
+  });
+
+  it("reads a whole number of trusted proxy hops from 0 to 10", () => {
+    expect(loadConfig({ ...explicit, BINHI_TRUSTED_PROXY_HOPS: "0" }).trustedProxyHops).toBe(0);
+    expect(loadConfig({ ...explicit, BINHI_TRUSTED_PROXY_HOPS: "1" }).trustedProxyHops).toBe(1);
+    expect(loadConfig({ ...explicit, BINHI_TRUSTED_PROXY_HOPS: " 2 " }).trustedProxyHops).toBe(2);
+  });
+
+  it.each(["-1", "11", "1.5", "true", "one"])("refuses BINHI_TRUSTED_PROXY_HOPS=%s", (value) => {
+    expect(() => loadConfig({ ...explicit, BINHI_TRUSTED_PROXY_HOPS: value })).toThrow(/BINHI_TRUSTED_PROXY_HOPS/);
+  });
+});

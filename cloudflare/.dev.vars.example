@@ -1,0 +1,4 @@
+# Local rehearsal only. Copy to .dev.vars (ignored by Git). Made-up values; never real ones.
+BINHI_DATABASE_URL=postgres://binhi:<throwaway password>@<database host>:5432/binhi
+BINHI_SESSION_SECRET=<openssl rand -hex 32>
+BINHI_PUBLIC_URL=http://localhost:8787

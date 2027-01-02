@@ -29,7 +29,7 @@ try {
   const schemaHint = migrated
     ? ""
     : env.NODE_ENV === "production" || env.REPLIT_DEPLOYMENT
-      ? " — production schema is applied through Replit Publish"
+      ? env.REPLIT_DEPLOYMENT ? " — production schema is applied through Replit Publish" : " — apply the production schema with the migration command and --confirm-production"
       : " — development migrations apply when the app starts (or run npm run db:migrate)";
   console.log(`binhi tables: ${n}${schemaHint}`);
 } finally {

@@ -1,0 +1,16 @@
+{
+  "name": "binhi-cloudflare",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Cloudflare front door for BINHI: a Worker that starts the BINHI container and forwards every request to it.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "wrangler types && tsc --noEmit",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "wrangler": "4.177.0"
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertMigrationsAllowed } from "../../src/server/db/migrate.js";
+import { assertMigrationsAllowed, productionConfirmed } from "../../src/server/db/migrate.js";
 import { checkMigrationFiles, inspectMigrationSql } from "../../scripts/check-migration-compat.mjs";
 
 describe("migration environment guard", () => {
@@ -8,13 +8,26 @@ describe("migration environment guard", () => {
     expect(() => assertMigrationsAllowed({ NODE_ENV: "test" })).not.toThrow();
   });
 
-  it("rejects production migration runs", () => {
-    expect(() => assertMigrationsAllowed({ NODE_ENV: "production" })).toThrow(
+  it("rejects production migration runs that were not deliberately confirmed", () => {
+    expect(() => assertMigrationsAllowed({ NODE_ENV: "production" })).toThrow(/--confirm-production/);
+    expect(() => assertMigrationsAllowed({ NODE_ENV: "production" }, { confirmProduction: false })).toThrow(/--confirm-production/);
+  });
+
+  it("allows a production migration run only when it is deliberately confirmed", () => {
+    expect(() => assertMigrationsAllowed({ NODE_ENV: "production" }, { confirmProduction: true })).not.toThrow();
+  });
+
+  it("always refuses on a Replit deployment, where Replit Publish manages the production schema", () => {
+    expect(() => assertMigrationsAllowed({ REPLIT_DEPLOYMENT: "1" })).toThrow("Replit Publish manages the production schema");
+    expect(() => assertMigrationsAllowed({ NODE_ENV: "production", REPLIT_DEPLOYMENT: "1" }, { confirmProduction: true })).toThrow(
       "Replit Publish manages the production schema",
     );
-    expect(() => assertMigrationsAllowed({ REPLIT_DEPLOYMENT: "1" })).toThrow(
-      "Replit Publish manages the production schema",
-    );
+  });
+
+  it("reads the confirmation only from the exact command-line flag", () => {
+    expect(productionConfirmed(["node", "migrate.js", "--confirm-production"])).toBe(true);
+    expect(productionConfirmed(["node", "migrate.js"])).toBe(false);
+    expect(productionConfirmed(["node", "migrate.js", "--confirm-prod"])).toBe(false);
   });
 });
 

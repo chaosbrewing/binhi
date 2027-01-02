@@ -1,0 +1,20 @@
+# TLS, HTTP-to-HTTPS redirect and forwarding for BINHI. The host name comes from BINHI_SITE_ADDRESS.
+# Caddy obtains and renews certificates by itself. It replaces any X-Forwarded-For a visitor sends,
+# so the app (which trusts exactly one hop) sees the visitor's real address.
+{$BINHI_SITE_ADDRESS} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		# The app accepts uploads up to 8 MiB; leave headroom for headers.
+		max_size 12MB
+	}
+	reverse_proxy app:4100 {
+		transport http {
+			response_header_timeout 120s
+		}
+	}
+	log {
+		output stdout
+		format json
+	}
+}
