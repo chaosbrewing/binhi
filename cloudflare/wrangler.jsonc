@@ -1,0 +1,51 @@
+// BINHI on Cloudflare: Worker -> Durable Object -> one BINHI container -> PostgreSQL elsewhere.
+// Nothing here is a secret. Secret VALUES are set with "wrangler secret put <NAME>" and never committed.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "binhi",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "upload_source_maps": true,
+  // No usage reports to Cloudflare from the command-line tool.
+  "send_metrics": false,
+  "observability": { "enabled": true },
+  // Off until a deploy is separately approved: no *.workers.dev address, no preview addresses.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Added only when the DNS change is approved:
+  // "routes": [{ "pattern": "binhi.chaosorigins.today", "custom_domain": true }],
+  "vars": {
+    "BINHI_PUBLIC_URL": "https://binhi.chaosorigins.today",
+    "BINHI_ALLOW_SIGNUP": "true",
+    // All four stay off until each is separately approved.
+    "BINHI_AI_ENABLED": "false",
+    "BINHI_BILLING_ENABLED": "false",
+    "BINHI_PLANS_ENFORCED": "false",
+    "BINHI_LEGAL_PUBLISHED": "false",
+    // "basic" = 1/4 vCPU, 1 GiB memory, 4 GB disk.
+    "BINHI_INSTANCE": "basic",
+    // Minutes without a request before the container stops. 0 keeps the platform default.
+    "BINHI_IDLE_MINUTES": "120"
+  },
+  "secrets": {
+    "required": ["BINHI_DATABASE_URL", "BINHI_SESSION_SECRET"]
+  },
+  "containers": [
+    {
+      "class_name": "BinhiApp",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "app": {
+          "dockerfile": "../Dockerfile",
+          "build_context": ".."
+        }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "BINHI_APP", "class_name": "BinhiApp" }]
+  },
+  "exports": {
+    "BinhiApp": { "type": "durable-object", "storage": "sqlite" }
+  }
+}

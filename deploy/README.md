@@ -56,3 +56,7 @@ database (`deploy/restore.sh <dump> <new name>`) and point `BINHI_DATABASE_URL` 
 whose schema was applied without a migration record: the migration command fails safely, and after recording what is
 already applied the remaining migrations bring it to the same schema as a normally migrated database. That last step
 is an illustration; a real database needs its own reviewed step based on what it actually contains.
+
+## Cloudflare
+
+BINHI can also run behind Cloudflare, with the same image and the database at a PostgreSQL provider. See `cloudflare/README.md`. The backup and restore scripts in this folder work on the Compose database container; a version that works on a database held by a provider is still to be written, and the provider's own backups do not replace it.
